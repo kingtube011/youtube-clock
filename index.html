@@ -128,6 +128,7 @@
 </head>
 <body>
 <div id="player-wrap"><div id="player"></div></div>
+<div id="bg-image" style="position:fixed;inset:0;background-size:cover;background-position:center;display:none"></div>
 <div id="overlay"></div>
 <div id="clock-box">
   <div id="time">--:--</div>
@@ -165,6 +166,7 @@
     <div class="row"><label>影を付ける</label><input type="checkbox" id="set-shadow"></div>
     <div class="row"><label>ボタンを自動で隠す</label><input type="checkbox" id="set-autohide"></div>
     <div class="row"><label>動画をループ再生</label><input type="checkbox" id="set-loop"></div>
+    <div class="row"><label>背景画像</label><input type="file" id="set-bgimage" accept="image/*" style="flex:1.2;min-width:0;color:#fff"><button class="preset-save" id="clear-bgimage" title="背景画像を消す">✕</button></div>
     <div class="row"><label>背景のぼかし</label><input type="range" id="set-blur" min="0" max="30" step="1"><span class="val" id="val-blur"></span></div>
     <div class="row"><label>日付の大きさ（時計比）</label><input type="range" id="set-dateratio" min="30" max="200" step="10"><span class="val" id="val-dateratio"></span></div>
     <div class="row"><label>行間（時計と日付）</label><input type="range" id="set-gap" min="-5" max="15" step="1"><span class="val" id="val-gap"></span></div>
@@ -309,15 +311,21 @@
   // 時計設定
   var SETTINGS_KEY = "youtube-clock-settings";
   var defaults = {
-    size: 100, weight: "200", color: "#ffffff", opacity: 100,
+    size: 120, weight: "600", color: "#ffffff", opacity: 100,
     dim: 35, posY: 0, showDate: true, showSeconds: true,
-    hour12: false, padHour: true, shadow: true, autoHide: false,
-    loop: true, blur: 0, dateRatio: 100, gap: 2, dateWeight: "300", letterSpacing: 2, presets: ["", "", ""]
+    hour12: false, padHour: true, shadow: true, autoHide: true,
+    loop: true, blur: 2, dateRatio: 100, gap: 2, dateWeight: "800", letterSpacing: 2, presets: [
+      { name: "夜チル", url: "https://www.youtube.com/live/92PvEVG0sKI", snapshot: null },
+      { name: "ポケモン", url: "https://youtu.be/SlWCguwGbcM", snapshot: null },
+      { name: "cyberpunk 2077", url: "https://youtu.be/oCIzK6--3FM", snapshot: null }
+    ]
   };
   var settings = {};
   for (var k in defaults) settings[k] = defaults[k];
+  var SETTINGS_VERSION = 2;
   try {
     var savedSettings = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    if ((savedSettings.__version || 1) < SETTINGS_VERSION) savedSettings = {};
     for (var k2 in defaults) {
       if (savedSettings[k2] !== undefined) settings[k2] = savedSettings[k2];
     }
@@ -337,6 +345,11 @@
     var wrap = document.getElementById("player-wrap");
     wrap.style.filter = settings.blur > 0 ? "blur(" + settings.blur + "px)" : "none";
     wrap.style.transform = "translate(-50%, -50%)" + (settings.blur > 0 ? " scale(1.08)" : "");
+    var bgEl = document.getElementById("bg-image");
+    if (bgEl) {
+      bgEl.style.filter = settings.blur > 0 ? "blur(" + settings.blur + "px)" : "none";
+      bgEl.style.transform = settings.blur > 0 ? "scale(1.08)" : "";
+    }
     timeEl.style.fontWeight = settings.weight;
     dateEl.style.fontWeight = settings.dateWeight;
     timeEl.style.letterSpacing = (settings.letterSpacing / 100) + "em";
@@ -359,8 +372,22 @@
     tick();
   }
   function saveSettings() {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
+    try {
+      settings.__version = SETTINGS_VERSION;
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch (e) {}
   }
+  // 初期プリセットに共通設定スナップショットを持たせる
+  (function () {
+    var snap = {};
+    for (var k in defaults) { if (k !== "presets") snap[k] = defaults[k]; }
+    if (Array.isArray(settings.presets)) {
+      for (var i = 0; i < settings.presets.length; i++) {
+        var pr = settings.presets[i];
+        if (pr && typeof pr === "object" && !pr.snapshot) pr.snapshot = JSON.parse(JSON.stringify(snap));
+      }
+    }
+  })();
   window.addEventListener("resize", applySettings);
   window.addEventListener("orientationchange", function () { setTimeout(applySettings, 300); });
 
@@ -534,6 +561,54 @@
     dateEl.textContent = (now.getMonth() + 1) + "月" + now.getDate() + "日（" +
       WEEKDAYS[now.getDay()] + "）";
   }
+  // 背景画像アップロード
+  var BG_KEY = "youtube-clock-bg-image";
+  function showBgImage(dataUrl) {
+    var el = document.getElementById("bg-image");
+    if (dataUrl) {
+      el.style.backgroundImage = "url(" + dataUrl + ")";
+      el.style.display = "block";
+      document.getElementById("player-wrap").style.display = "none";
+    } else {
+      el.style.display = "none";
+      document.getElementById("player-wrap").style.display = "";
+    }
+  }
+  try { showBgImage(localStorage.getItem(BG_KEY)); } catch (e) {}
+  document.getElementById("set-bgimage").addEventListener("change", function (e) {
+    var file = e.target.files && e.target.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        var canvas = document.createElement("canvas");
+        var scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        var dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+        try { localStorage.setItem(BG_KEY, dataUrl); } catch (err) {
+          alert("画像が大きすぎて保存できませんでした");
+        }
+        showBgImage(dataUrl);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+  document.getElementById("clear-bgimage").addEventListener("click", function () {
+    try { localStorage.removeItem(BG_KEY); } catch (e) {}
+    showBgImage(null);
+  });
+  // 動画・プリセット再生時は背景画像を解除
+  var _loadSource = loadSource;
+  loadSource = function (input) {
+    try { localStorage.removeItem(BG_KEY); } catch (e) {}
+    showBgImage(null);
+    return _loadSource(input);
+  };
+
   // スライダーに － ＋ ボタンを付ける
   var ranges = document.querySelectorAll('#settings-card input[type=range]');
   for (var ri = 0; ri < ranges.length; ri++) {
