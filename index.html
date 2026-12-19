@@ -68,6 +68,34 @@
     -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
   }
   #buttons button:active { background: rgba(255,255,255,0.25); }
+  /* レコード（左半分・回転） */
+  #record {
+    position: fixed; left: 0; top: 50%;
+    width: 72vh; height: 72vh;
+    transform: translate(-50%, -50%);
+    z-index: 5; pointer-events: none; display: none;
+  }
+  #record .disc {
+    position: absolute; inset: 0;
+    background: url("record.png") center / contain no-repeat;
+    animation: record-spin 6s linear infinite;
+  }
+  #record .thumb {
+    position: absolute; left: 50%; top: 50%;
+    width: 30%; height: 30%;
+    transform: translate(-50%, -50%);
+    border-radius: 50%; overflow: hidden;
+    animation: record-spin 6s linear infinite;
+  }
+  #record .thumb img {
+    width: 100%; height: 100%; object-fit: cover; display: block;
+  }
+  @keyframes record-spin { to { transform: rotate(360deg); } }
+  #record .thumb { animation-name: record-spin-thumb; }
+  @keyframes record-spin-thumb {
+    from { transform: translate(-50%, -50%) rotate(0deg); }
+    to { transform: translate(-50%, -50%) rotate(360deg); }
+  }
   /* 設定パネル */
   #settings-panel {
     position: fixed; inset: 0; z-index: 20; display: none;
@@ -130,6 +158,7 @@
 <div id="player-wrap"><div id="player"></div></div>
 <div id="bg-image" style="position:fixed;inset:0;background-size:cover;background-position:center;display:none"></div>
 <div id="overlay"></div>
+<div id="record"><div class="disc"></div><div class="thumb"><img id="record-thumb" alt=""></div></div>
 <div id="clock-box">
   <div id="time">--:--</div>
   <div id="date"></div>
@@ -166,6 +195,7 @@
     <div class="row"><label>影を付ける</label><input type="checkbox" id="set-shadow"></div>
     <div class="row"><label>ボタンを自動で隠す</label><input type="checkbox" id="set-autohide"></div>
     <div class="row"><label>動画をループ再生</label><input type="checkbox" id="set-loop"></div>
+    <div class="row"><label>レコード表示</label><input type="checkbox" id="set-record"></div>
     <div class="row"><label>背景画像</label><input type="file" id="set-bgimage" accept="image/*" style="flex:1.2;min-width:0;color:#fff"><button class="preset-save" id="clear-bgimage" title="背景画像を消す">✕</button></div>
     <div class="row"><label>背景のぼかし</label><input type="range" id="set-blur" min="0" max="30" step="1"><span class="val" id="val-blur"></span></div>
     <div class="row"><label>日付の大きさ（時計比）</label><input type="range" id="set-dateratio" min="30" max="200" step="10"><span class="val" id="val-dateratio"></span></div>
@@ -224,6 +254,7 @@
       videoId = vid || videoId;
     } else {
       videoId = vid;
+      updateRecordThumb(vid);
       try { localStorage.setItem(STORAGE_KEY, vid); } catch (e) {}
       if (player && typeof player.loadVideoById === "function") {
         player.loadVideoById({ videoId: vid });
@@ -248,6 +279,12 @@
   }
 
   var videoId = resolveVideoId();
+  function updateRecordThumb(id) {
+    if (!id) return;
+    document.getElementById("record-thumb").src =
+      "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+  }
+  updateRecordThumb(videoId);
   var player = null;
   var muted = true;
 
@@ -314,7 +351,7 @@
     size: 120, weight: "600", color: "#ffffff", opacity: 100,
     dim: 35, posY: 0, showDate: true, showSeconds: true,
     hour12: false, padHour: true, shadow: true, autoHide: true,
-    loop: true, blur: 2, dateRatio: 100, gap: 2, dateWeight: "800", letterSpacing: 2, presets: [
+    loop: true, blur: 2, dateRatio: 100, gap: 2, dateWeight: "800", letterSpacing: 2, record: true, presets: [
       { name: "夜チル", url: "https://www.youtube.com/live/92PvEVG0sKI", snapshot: null },
       { name: "ポケモン", url: "https://youtu.be/SlWCguwGbcM", snapshot: null },
       { name: "cyberpunk 2077", url: "https://youtu.be/oCIzK6--3FM", snapshot: null }
@@ -361,6 +398,7 @@
     clockBox.style.textShadow = settings.shadow ? "0 2px 24px rgba(0,0,0,0.45)" : "none";
     overlay.style.background = "rgba(0,0,0," + (settings.dim / 100) + ")";
     dateEl.style.display = settings.showDate ? "" : "none";
+    document.getElementById("record").style.display = settings.record ? "block" : "none";
     document.getElementById("val-size").textContent = settings.size + "%";
     document.getElementById("val-opacity").textContent = settings.opacity + "%";
     document.getElementById("val-dim").textContent = settings.dim + "%";
@@ -421,6 +459,7 @@
     document.getElementById("set-gap").value = settings.gap;
     document.getElementById("set-dateweight").value = settings.dateWeight;
     document.getElementById("set-letterspacing").value = settings.letterSpacing;
+    document.getElementById("set-record").checked = settings.record;
   }
   document.getElementById("settings-btn").addEventListener("click", function () {
     syncPanel(); panel.classList.add("open");
@@ -462,6 +501,7 @@
   bind("set-gap", "gap", function (el) { return Number(el.value); });
   bind("set-dateweight", "dateWeight", function (el) { return el.value; });
   bind("set-letterspacing", "letterSpacing", function (el) { return Number(el.value); });
+  bind("set-record", "record", function (el) { return el.checked; });
 
   // プリセット（最大3つ、名前・URL・全設定を保存）
   function ensurePresets() {
