@@ -196,6 +196,9 @@
     <div class="row"><label>ボタンを自動で隠す</label><input type="checkbox" id="set-autohide"></div>
     <div class="row"><label>動画をループ再生</label><input type="checkbox" id="set-loop"></div>
     <div class="row"><label>レコード表示</label><input type="checkbox" id="set-record"></div>
+    <div class="row"><label>レコードの大きさ</label><input type="range" id="set-recordsize" min="50" max="250" step="5"><span class="val" id="val-recordsize"></span></div>
+    <div class="row"><label>レコード位置（左右）</label><input type="range" id="set-recordx" min="-30" max="60" step="1"><span class="val" id="val-recordx"></span></div>
+    <div class="row"><label>レコード位置（上下）</label><input type="range" id="set-recordy" min="-40" max="40" step="1"><span class="val" id="val-recordy"></span></div>
     <div class="row"><label>背景画像</label><input type="file" id="set-bgimage" accept="image/*" style="flex:1.2;min-width:0;color:#fff"><button class="preset-save" id="clear-bgimage" title="背景画像を消す">✕</button></div>
     <div class="row"><label>背景のぼかし</label><input type="range" id="set-blur" min="0" max="30" step="1"><span class="val" id="val-blur"></span></div>
     <div class="row"><label>日付の大きさ（時計比）</label><input type="range" id="set-dateratio" min="30" max="200" step="10"><span class="val" id="val-dateratio"></span></div>
@@ -351,7 +354,7 @@
     size: 120, weight: "600", color: "#ffffff", opacity: 100,
     dim: 35, posY: 0, showDate: true, showSeconds: true,
     hour12: false, padHour: true, shadow: true, autoHide: true,
-    loop: true, blur: 2, dateRatio: 100, gap: 2, dateWeight: "800", letterSpacing: 2, record: true, presets: [
+    loop: true, blur: 2, dateRatio: 100, gap: 2, dateWeight: "800", letterSpacing: 2, record: true, recordSize: 150, recordX: 0, recordY: 0, presets: [
       { name: "夜チル", url: "https://www.youtube.com/live/92PvEVG0sKI", snapshot: null },
       { name: "ポケモン", url: "https://youtu.be/SlWCguwGbcM", snapshot: null },
       { name: "cyberpunk 2077", url: "https://youtu.be/oCIzK6--3FM", snapshot: null }
@@ -398,7 +401,14 @@
     clockBox.style.textShadow = settings.shadow ? "0 2px 24px rgba(0,0,0,0.45)" : "none";
     overlay.style.background = "rgba(0,0,0," + (settings.dim / 100) + ")";
     dateEl.style.display = settings.showDate ? "" : "none";
-    document.getElementById("record").style.display = settings.record ? "block" : "none";
+    var rec = document.getElementById("record");
+    rec.style.display = settings.record ? "block" : "none";
+    rec.style.width = settings.recordSize + "dvh";
+    rec.style.height = settings.recordSize + "dvh";
+    rec.style.transform = "translate(calc(-50% + " + settings.recordX + "vw), calc(-50% + " + settings.recordY + "vh))";
+    document.getElementById("val-recordsize").textContent = settings.recordSize + "%";
+    document.getElementById("val-recordx").textContent = settings.recordX;
+    document.getElementById("val-recordy").textContent = settings.recordY;
     document.getElementById("val-size").textContent = settings.size + "%";
     document.getElementById("val-opacity").textContent = settings.opacity + "%";
     document.getElementById("val-dim").textContent = settings.dim + "%";
@@ -460,6 +470,9 @@
     document.getElementById("set-dateweight").value = settings.dateWeight;
     document.getElementById("set-letterspacing").value = settings.letterSpacing;
     document.getElementById("set-record").checked = settings.record;
+    document.getElementById("set-recordsize").value = settings.recordSize;
+    document.getElementById("set-recordx").value = settings.recordX;
+    document.getElementById("set-recordy").value = settings.recordY;
   }
   document.getElementById("settings-btn").addEventListener("click", function () {
     syncPanel(); panel.classList.add("open");
@@ -502,6 +515,9 @@
   bind("set-dateweight", "dateWeight", function (el) { return el.value; });
   bind("set-letterspacing", "letterSpacing", function (el) { return Number(el.value); });
   bind("set-record", "record", function (el) { return el.checked; });
+  bind("set-recordsize", "recordSize", function (el) { return Number(el.value); });
+  bind("set-recordx", "recordX", function (el) { return Number(el.value); });
+  bind("set-recordy", "recordY", function (el) { return Number(el.value); });
 
   // プリセット（最大3つ、名前・URL・全設定を保存）
   function ensurePresets() {
