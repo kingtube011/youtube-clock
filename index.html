@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<title>Clock</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Clock">
+<meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.json">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #000; overflow: hidden;
+    font-family: -apple-system, "Hiragino Sans", sans-serif;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* 動画を画面全体にカバー表示（16:9維持、黒帯なし） */
+  #player-wrap {
+    position: fixed; top: 50%; left: 50%;
+    width: max(100vw, 177.78vh);
+    height: max(56.25vw, 100vh);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  #player-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
+  /* 視認性のための暗いレイヤー */
+  #overlay {
+    position: fixed; inset: 0;
+    background: rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+  }
+  /* 時計 */
+  #clock-box {
+    position: fixed; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    color: #fff; text-align: center;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+             env(safe-area-inset-bottom) env(safe-area-inset-left);
+    pointer-events: none;
+    text-shadow: 0 2px 24px rgba(0,0,0,0.45);
+  }
+  #time {
+    font-size: 26vw; font-weight: 200; line-height: 1;
+    letter-spacing: 0.02em; font-variant-numeric: tabular-nums;
+  }
+  @media (orientation: landscape) { #time { font-size: 34vh; } }
+  #date { font-size: 5vw; font-weight: 300; margin-top: 2vh; opacity: 0.9; }
+  @media (orientation: landscape) { #date { font-size: 6vh; } }
+  /* 右下ボタン */
+  #buttons {
+    position: fixed;
+    right: calc(16px + env(safe-area-inset-right));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    display: flex; gap: 12px; z-index: 10;
+  }
+  #buttons button {
+    width: 48px; height: 48px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.35);
+    background: rgba(0,0,0,0.35); color: #fff;
+    font-size: 20px; cursor: pointer;
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  }
+  #buttons button:active { background: rgba(255,255,255,0.25); }
+  /* 設定パネル */
+  #settings-panel {
+    position: fixed; inset: 0; z-index: 20; display: none;
+    background: rgba(0,0,0,0.55);
+    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  }
+  #settings-panel.open { display: block; }
+  #settings-card {
+    position: absolute; left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(92vw, 420px); max-height: 88vh; overflow-y: auto;
+    background: rgba(28,28,32,0.96); color: #fff;
+    border-radius: 18px; padding: 20px;
+    font-size: 15px;
+  }
+  #settings-card h2 { font-size: 17px; font-weight: 600; margin-bottom: 14px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,0.12); }
+  .row label { flex: 1; }
+  .row input[type=range] { flex: 1.2; accent-color: #fff; }
+  .row select, .row input[type=text], .row input[type=color] {
+    background: rgba(255,255,255,0.12); color: #fff; border: 0;
+    border-radius: 8px; padding: 7px 9px; font-size: 15px;
+  }
+  .row input[type=text] { flex: 1.2; min-width: 0; }
+  .row input[type=checkbox] {
+    -webkit-appearance: none; appearance: none;
+    width: 24px; height: 24px; flex: none; cursor: pointer;
+    background: #fff; border: 2px solid #fff; border-radius: 5px;
+    position: relative;
+  }
+  .row input[type=checkbox]:checked::after {
+    content: "✓"; position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    color: #000; font-size: 17px; font-weight: 700; line-height: 1;
+  }
+  .step-btn {
+    width: 36px; height: 36px; border-radius: 9px; border: 0; flex: none;
+    background: rgba(255,255,255,0.16); color: #fff; font-size: 18px; cursor: pointer;
+  }
+  .preset-name { width: 92px; flex: none !important; }
+  .preset-save {
+    width: 40px; height: 36px; border-radius: 9px; border: 0; flex: none;
+    background: rgba(255,255,255,0.16); color: #fff; font-size: 14px; cursor: pointer;
+  }
+  .val { width: 52px; text-align: right; opacity: 0.8; font-variant-numeric: tabular-nums; }
+  #settings-actions { display: flex; gap: 10px; margin-top: 16px; }
+  #settings-actions button {
+    flex: 1; padding: 12px; border-radius: 12px; border: 0;
+    font-size: 15px; cursor: pointer;
+  }
+  #close-settings { background: #fff; color: #000; font-weight: 600; }
+  #reset-settings { background: rgba(255,255,255,0.14); color: #fff; }
+  .preset-play {
+    width: 40px; height: 36px; border-radius: 9px; border: 0; flex: none;
+    background: rgba(255,255,255,0.16); color: #fff; font-size: 14px; cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div id="player-wrap"><div id="player"></div></div>
+<div id="overlay"></div>
+<div id="clock-box">
+  <div id="time">--:--</div>
+  <div id="date"></div>
+</div>
+<div id="settings-panel">
+  <div id="settings-card">
+    <h2>設定</h2>
+    <div class="row"><label>動画URL / ID</label><input type="text" id="set-video" placeholder="URLまたは動画ID"></div>
+    <div class="row"><input type="text" class="preset-name" id="preset-name-0" placeholder="プリセット1"><input type="text" id="preset-0" placeholder="URL / 動画ID / 再生リスト"><button class="preset-save" data-preset="0" title="現在の設定を保存">💾</button><button class="preset-play" data-preset="0">▶</button></div>
+    <div class="row"><input type="text" class="preset-name" id="preset-name-1" placeholder="プリセット2"><input type="text" id="preset-1" placeholder="URL / 動画ID / 再生リスト"><button class="preset-save" data-preset="1" title="現在の設定を保存">💾</button><button class="preset-play" data-preset="1">▶</button></div>
+    <div class="row"><input type="text" class="preset-name" id="preset-name-2" placeholder="プリセット3"><input type="text" id="preset-2" placeholder="URL / 動画ID / 再生リスト"><button class="preset-save" data-preset="2" title="現在の設定を保存">💾</button><button class="preset-play" data-preset="2">▶</button></div>
+    <div class="row"><label>文字サイズ</label><input type="range" id="set-size" min="50" max="150" step="5"><span class="val" id="val-size"></span></div>
+    <div class="row"><label>文字の太さ</label>
+      <select id="set-weight">
+        <option value="100">極細</option><option value="200">細い</option>
+        <option value="300">やや細い</option><option value="400">標準</option>
+        <option value="600">太い</option>
+      </select></div>
+    <div class="row"><label>日付の太さ</label>
+      <select id="set-dateweight">
+        <option value="100">極細</option><option value="200">細い</option>
+        <option value="300">やや細い</option><option value="400">標準</option>
+        <option value="600">太い</option><option value="800">極太</option>
+      </select></div>
+    <div class="row"><label>文字色</label><input type="color" id="set-color"></div>
+    <div class="row"><label>文字の横間隔</label><input type="range" id="set-letterspacing" min="-2" max="20" step="1"><span class="val" id="val-letterspacing"></span></div>
+    <div class="row"><label>文字の不透明度</label><input type="range" id="set-opacity" min="30" max="100" step="5"><span class="val" id="val-opacity"></span></div>
+    <div class="row"><label>背景の暗さ</label><input type="range" id="set-dim" min="0" max="80" step="5"><span class="val" id="val-dim"></span></div>
+    <div class="row"><label>表示位置（縦）</label><input type="range" id="set-posy" min="-35" max="35" step="1"><span class="val" id="val-posy"></span></div>
+    <div class="row"><label>日付を表示</label><input type="checkbox" id="set-date"></div>
+    <div class="row"><label>秒を表示</label><input type="checkbox" id="set-seconds"></div>
+    <div class="row"><label>12時間表示</label><input type="checkbox" id="set-12h"></div>
+    <div class="row"><label>先頭の0を表示</label><input type="checkbox" id="set-pad"></div>
+    <div class="row"><label>影を付ける</label><input type="checkbox" id="set-shadow"></div>
+    <div class="row"><label>ボタンを自動で隠す</label><input type="checkbox" id="set-autohide"></div>
+    <div class="row"><label>動画をループ再生</label><input type="checkbox" id="set-loop"></div>
+    <div class="row"><label>背景のぼかし</label><input type="range" id="set-blur" min="0" max="30" step="1"><span class="val" id="val-blur"></span></div>
+    <div class="row"><label>日付の大きさ（時計比）</label><input type="range" id="set-dateratio" min="30" max="200" step="10"><span class="val" id="val-dateratio"></span></div>
+    <div class="row"><label>行間（時計と日付）</label><input type="range" id="set-gap" min="-5" max="15" step="1"><span class="val" id="val-gap"></span></div>
+    <div id="settings-actions">
+      <button id="reset-settings">リセット</button>
+      <button id="close-settings">閉じる</button>
+    </div>
+  </div>
+</div>
+<div id="buttons">
+  <button id="mute-btn" aria-label="音声切り替え">🔇</button>
+  <button id="settings-btn" aria-label="設定">⚙️</button>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var DEFAULT_VIDEO_ID = "jfKfPfyJRdk"; // 既定の動画ID（lofi hip hop radio）
+  var STORAGE_KEY = "youtube-clock-video-id";
+
+  function extractVideoId(input) {
+    if (!input) return null;
+    input = String(input).trim();
+    if (/^[A-Za-z0-9_-]{11}$/.test(input)) return input;
+    var patterns = [
+      /[?&]v=([A-Za-z0-9_-]{11})/,
+      /youtu\.be\/([A-Za-z0-9_-]{11})/,
+      /youtube\.com\/(?:live|embed|shorts)\/([A-Za-z0-9_-]{11})/
+    ];
+    for (var i = 0; i < patterns.length; i++) {
+      var m = input.match(patterns[i]);
+      if (m) return m[1];
+    }
+    return null;
+  }
+
+  function extractPlaylistId(input) {
+    if (!input) return null;
+    input = String(input).trim();
+    var m = input.match(/[?&]list=([A-Za-z0-9_-]+)/);
+    if (m) return m[1];
+    if (/^(PL|UU|OL|RD|LL)[A-Za-z0-9_-]{10,}$/.test(input)) return input;
+    return null;
+  }
+  function loadSource(input) {
+    var listId = extractPlaylistId(input);
+    var vid = extractVideoId(input);
+    if (!listId && !vid) return false;
+    if (listId) {
+      try { localStorage.setItem(STORAGE_KEY, "list:" + listId); } catch (e) {}
+      if (player && typeof player.loadPlaylist === "function") {
+        player.loadPlaylist({ list: listId, listType: "playlist" });
+        if (muted) player.mute();
+      }
+      videoId = vid || videoId;
+    } else {
+      videoId = vid;
+      try { localStorage.setItem(STORAGE_KEY, vid); } catch (e) {}
+      if (player && typeof player.loadVideoById === "function") {
+        player.loadVideoById({ videoId: vid });
+        if (muted) player.mute();
+      }
+    }
+    return true;
+  }
+
+  // 動画ID: URLパラメータ > localStorage > 定数
+  function resolveVideoId() {
+    var params = new URLSearchParams(location.search);
+    var fromUrl = extractVideoId(params.get("v"));
+    if (fromUrl) return fromUrl;
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY) || "";
+      if (raw.indexOf("list:") === 0) { window.__initialPlaylist = raw.slice(5); }
+      var saved = extractVideoId(raw);
+      if (saved) return saved;
+    } catch (e) { /* localStorage不可でも続行 */ }
+    return DEFAULT_VIDEO_ID;
+  }
+
+  var videoId = resolveVideoId();
+  var player = null;
+  var muted = true;
+
+  // YouTube IFrame Player API 読み込み
+  var tag = document.createElement("script");
+  tag.src = "https://www.youtube.com/iframe_api";
+  document.head.appendChild(tag);
+
+  window.onYouTubeIframeAPIReady = function () {
+    player = new YT.Player("player", {
+      videoId: videoId,
+      playerVars: {
+        autoplay: 1,
+        mute: 1,               // iOSではミュート開始でないと自動再生できない
+        controls: 0,
+        loop: 1,
+        playlist: videoId,     // ループにはplaylist指定が必要
+        playsinline: 1,        // iOSでインライン再生
+        rel: 0,
+        modestbranding: 1,
+        iv_load_policy: 3,
+        cc_load_policy: 0,
+        fs: 0,
+        disablekb: 1
+      },
+      events: {
+        onReady: function (e) {
+          e.target.mute();
+          try { e.target.unloadModule("captions"); } catch (err) {}
+          try { e.target.unloadModule("cc"); } catch (err) {}
+          if (window.__initialPlaylist) {
+            e.target.loadPlaylist({ list: window.__initialPlaylist, listType: "playlist" });
+            e.target.mute();
+          } else {
+            e.target.playVideo();
+          }
+        },
+        onStateChange: function (e) {
+          // ライブ配信が終了/停止したら再再生を試みる
+          if (e.data === YT.PlayerState.ENDED && window.__clockLoop !== false) {
+            e.target.seekTo(0); e.target.playVideo();
+          }
+        }
+      }
+    });
+  };
+
+  // 音声ON/OFF（ユーザーのタップが起点なのでiOSでも解除できる）
+  var muteBtn = document.getElementById("mute-btn");
+  muteBtn.addEventListener("click", function () {
+    if (!player || typeof player.unMute !== "function") return;
+    if (muted) {
+      player.unMute(); player.setVolume(100); muted = false;
+      muteBtn.textContent = "🔊";
+    } else {
+      player.mute(); muted = true;
+      muteBtn.textContent = "🔇";
+    }
+  });
+
+  // 時計設定
+  var SETTINGS_KEY = "youtube-clock-settings";
+  var defaults = {
+    size: 100, weight: "200", color: "#ffffff", opacity: 100,
+    dim: 35, posY: 0, showDate: true, showSeconds: true,
+    hour12: false, padHour: true, shadow: true, autoHide: false,
+    loop: true, blur: 0, dateRatio: 100, gap: 2, dateWeight: "300", letterSpacing: 2, presets: ["", "", ""]
+  };
+  var settings = {};
+  for (var k in defaults) settings[k] = defaults[k];
+  try {
+    var savedSettings = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    for (var k2 in defaults) {
+      if (savedSettings[k2] !== undefined) settings[k2] = savedSettings[k2];
+    }
+  } catch (e) {}
+
+  var clockBox = document.getElementById("clock-box");
+  var timeEl = document.getElementById("time");
+  var dateEl = document.getElementById("date");
+  var overlay = document.getElementById("overlay");
+  var buttonsEl = document.getElementById("buttons");
+
+  function applySettings() {
+    var base = Math.min(window.innerWidth, window.innerHeight * 1.6);
+    timeEl.style.fontSize = (base * 0.26 * settings.size / 100) + "px";
+    dateEl.style.fontSize = (base * 0.05 * settings.size / 100 * settings.dateRatio / 100) + "px";
+    dateEl.style.marginTop = settings.gap + "vh";
+    var wrap = document.getElementById("player-wrap");
+    wrap.style.filter = settings.blur > 0 ? "blur(" + settings.blur + "px)" : "none";
+    wrap.style.transform = "translate(-50%, -50%)" + (settings.blur > 0 ? " scale(1.08)" : "");
+    timeEl.style.fontWeight = settings.weight;
+    dateEl.style.fontWeight = settings.dateWeight;
+    timeEl.style.letterSpacing = (settings.letterSpacing / 100) + "em";
+    dateEl.style.letterSpacing = (settings.letterSpacing / 100) + "em";
+    document.getElementById("val-letterspacing").textContent = settings.letterSpacing;
+    clockBox.style.color = settings.color;
+    clockBox.style.opacity = settings.opacity / 100;
+    clockBox.style.transform = "translateY(" + settings.posY + "vh)";
+    clockBox.style.textShadow = settings.shadow ? "0 2px 24px rgba(0,0,0,0.45)" : "none";
+    overlay.style.background = "rgba(0,0,0," + (settings.dim / 100) + ")";
+    dateEl.style.display = settings.showDate ? "" : "none";
+    document.getElementById("val-size").textContent = settings.size + "%";
+    document.getElementById("val-opacity").textContent = settings.opacity + "%";
+    document.getElementById("val-dim").textContent = settings.dim + "%";
+    document.getElementById("val-posy").textContent = settings.posY;
+    document.getElementById("val-blur").textContent = settings.blur + "px";
+    document.getElementById("val-dateratio").textContent = settings.dateRatio + "%";
+    document.getElementById("val-gap").textContent = settings.gap;
+    window.__clockLoop = settings.loop;
+    tick();
+  }
+  function saveSettings() {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
+  }
+  window.addEventListener("resize", applySettings);
+  window.addEventListener("orientationchange", function () { setTimeout(applySettings, 300); });
+
+  // 設定パネル
+  var panel = document.getElementById("settings-panel");
+  function syncPanel() {
+    document.getElementById("set-video").value = videoId;
+    if (!Array.isArray(settings.presets)) settings.presets = ["", "", ""];
+    for (var pi = 0; pi < 3; pi++) {
+      var pr = settings.presets[pi];
+      document.getElementById("preset-" + pi).value =
+        (pr && typeof pr === "object") ? (pr.url || "") : (pr || "");
+      document.getElementById("preset-name-" + pi).value =
+        (pr && typeof pr === "object") ? (pr.name || "") : "";
+    }
+    document.getElementById("set-size").value = settings.size;
+    document.getElementById("set-weight").value = settings.weight;
+    document.getElementById("set-color").value = settings.color;
+    document.getElementById("set-opacity").value = settings.opacity;
+    document.getElementById("set-dim").value = settings.dim;
+    document.getElementById("set-posy").value = settings.posY;
+    document.getElementById("set-date").checked = settings.showDate;
+    document.getElementById("set-seconds").checked = settings.showSeconds;
+    document.getElementById("set-12h").checked = settings.hour12;
+    document.getElementById("set-pad").checked = settings.padHour;
+    document.getElementById("set-shadow").checked = settings.shadow;
+    document.getElementById("set-autohide").checked = settings.autoHide;
+    document.getElementById("set-loop").checked = settings.loop;
+    document.getElementById("set-blur").value = settings.blur;
+    document.getElementById("set-dateratio").value = settings.dateRatio;
+    document.getElementById("set-gap").value = settings.gap;
+    document.getElementById("set-dateweight").value = settings.dateWeight;
+    document.getElementById("set-letterspacing").value = settings.letterSpacing;
+  }
+  document.getElementById("settings-btn").addEventListener("click", function () {
+    syncPanel(); panel.classList.add("open");
+  });
+  function closePanel() {
+    var inputVal = document.getElementById("set-video").value;
+    if (inputVal && inputVal !== videoId) loadSource(inputVal);
+    panel.classList.remove("open");
+    scheduleAutoHide();
+  }
+  document.getElementById("close-settings").addEventListener("click", closePanel);
+  panel.addEventListener("click", function (e) { if (e.target === panel) closePanel(); });
+  document.getElementById("reset-settings").addEventListener("click", function () {
+    for (var k in defaults) settings[k] = defaults[k];
+    saveSettings(); syncPanel(); applySettings();
+  });
+
+  function bind(id, key, parse) {
+    document.getElementById(id).addEventListener("input", function (e) {
+      settings[key] = parse(e.target);
+      saveSettings(); applySettings();
+    });
+  }
+  bind("set-size", "size", function (el) { return Number(el.value); });
+  bind("set-weight", "weight", function (el) { return el.value; });
+  bind("set-color", "color", function (el) { return el.value; });
+  bind("set-opacity", "opacity", function (el) { return Number(el.value); });
+  bind("set-dim", "dim", function (el) { return Number(el.value); });
+  bind("set-posy", "posY", function (el) { return Number(el.value); });
+  bind("set-date", "showDate", function (el) { return el.checked; });
+  bind("set-seconds", "showSeconds", function (el) { return el.checked; });
+  bind("set-12h", "hour12", function (el) { return el.checked; });
+  bind("set-pad", "padHour", function (el) { return el.checked; });
+  bind("set-shadow", "shadow", function (el) { return el.checked; });
+  bind("set-autohide", "autoHide", function (el) { return el.checked; });
+  bind("set-loop", "loop", function (el) { return el.checked; });
+  bind("set-blur", "blur", function (el) { return Number(el.value); });
+  bind("set-dateratio", "dateRatio", function (el) { return Number(el.value); });
+  bind("set-gap", "gap", function (el) { return Number(el.value); });
+  bind("set-dateweight", "dateWeight", function (el) { return el.value; });
+  bind("set-letterspacing", "letterSpacing", function (el) { return Number(el.value); });
+
+  // プリセット（最大3つ、名前・URL・全設定を保存）
+  function ensurePresets() {
+    if (!Array.isArray(settings.presets)) settings.presets = ["", "", ""];
+    for (var i = 0; i < 3; i++) {
+      if (typeof settings.presets[i] === "string") {
+        settings.presets[i] = { name: "", url: settings.presets[i], snapshot: null };
+      } else if (!settings.presets[i]) {
+        settings.presets[i] = { name: "", url: "", snapshot: null };
+      }
+    }
+  }
+  ensurePresets();
+  for (var pj = 0; pj < 3; pj++) {
+    (function (idx) {
+      document.getElementById("preset-" + idx).addEventListener("input", function (e) {
+        ensurePresets();
+        settings.presets[idx].url = e.target.value.trim();
+        saveSettings();
+      });
+      document.getElementById("preset-name-" + idx).addEventListener("input", function (e) {
+        ensurePresets();
+        settings.presets[idx].name = e.target.value.trim();
+        saveSettings();
+      });
+    })(pj);
+  }
+  var saveBtns = document.querySelectorAll(".preset-save");
+  for (var ps = 0; ps < saveBtns.length; ps++) {
+    saveBtns[ps].addEventListener("click", function (e) {
+      var idx = Number(e.currentTarget.getAttribute("data-preset"));
+      ensurePresets();
+      var snap = {};
+      for (var k in settings) { if (k !== "presets") snap[k] = settings[k]; }
+      settings.presets[idx].snapshot = snap;
+      if (!settings.presets[idx].url) {
+        settings.presets[idx].url = document.getElementById("set-video").value || videoId;
+        document.getElementById("preset-" + idx).value = settings.presets[idx].url;
+      }
+      saveSettings();
+      e.currentTarget.textContent = "✓";
+      setTimeout(function () { e.currentTarget.textContent = "💾"; }, 1200);
+    });
+  }
+  var presetBtns = document.querySelectorAll(".preset-play");
+  for (var pk = 0; pk < presetBtns.length; pk++) {
+    presetBtns[pk].addEventListener("click", function (e) {
+      var idx = Number(e.currentTarget.getAttribute("data-preset"));
+      ensurePresets();
+      var pr = settings.presets[idx];
+      var url = document.getElementById("preset-" + idx).value;
+      if (!extractVideoId(url) && !extractPlaylistId(url)) {
+        alert("プリセットにURL・動画ID・再生リストを入力してください"); return;
+      }
+      if (pr.snapshot) {
+        for (var k in pr.snapshot) settings[k] = pr.snapshot[k];
+        saveSettings(); syncPanel(); applySettings();
+      }
+      document.getElementById("set-video").value = url;
+      loadSource(url);
+      panel.classList.remove("open");
+      scheduleAutoHide();
+    });
+  }
+
+  // ボタン自動非表示（画面タップで再表示）
+  var hideTimer = null;
+  function scheduleAutoHide() {
+    buttonsEl.style.opacity = "1";
+    buttonsEl.style.pointerEvents = "";
+    if (hideTimer) clearTimeout(hideTimer);
+    if (settings.autoHide) {
+      hideTimer = setTimeout(function () {
+        buttonsEl.style.opacity = "0";
+        buttonsEl.style.pointerEvents = "none";
+      }, 4000);
+    }
+  }
+  document.addEventListener("touchstart", scheduleAutoHide, { passive: true });
+  document.addEventListener("click", scheduleAutoHide);
+
+  // 時計（1秒更新）
+  var WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function tick() {
+    var now = new Date();
+    var h = now.getHours();
+    if (settings.hour12) { h = h % 12; if (h === 0) h = 12; }
+    var hourText = settings.padHour ? pad(h) : String(h);
+    var text = hourText + ":" + pad(now.getMinutes());
+    if (settings.showSeconds) {
+      timeEl.innerHTML = text + '<span style="font-size:0.38em;opacity:0.85">:' +
+        pad(now.getSeconds()) + '</span>';
+    } else {
+      timeEl.textContent = text;
+    }
+    dateEl.textContent = (now.getMonth() + 1) + "月" + now.getDate() + "日（" +
+      WEEKDAYS[now.getDay()] + "）";
+  }
+  // スライダーに － ＋ ボタンを付ける
+  var ranges = document.querySelectorAll('#settings-card input[type=range]');
+  for (var ri = 0; ri < ranges.length; ri++) {
+    (function (range) {
+      function step(dir) {
+        var st = Number(range.step) || 1;
+        var v = Number(range.value) + dir * st;
+        v = Math.max(Number(range.min), Math.min(Number(range.max), v));
+        range.value = v;
+        range.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      var minus = document.createElement("button");
+      minus.className = "step-btn"; minus.textContent = "−";
+      minus.addEventListener("click", function () { step(-1); });
+      var plus = document.createElement("button");
+      plus.className = "step-btn"; plus.textContent = "＋";
+      plus.addEventListener("click", function () { step(1); });
+      range.parentNode.insertBefore(minus, range);
+      range.parentNode.insertBefore(plus, range.nextSibling);
+    })(ranges[ri]);
+  }
+
+  applySettings();
+  setInterval(tick, 1000);
+  scheduleAutoHide();
+
+  // Wake Lock（iOS 16.4以降のSafariで利用可。非対応でもエラーにしない）
+  var wakeLock = null;
+  function requestWakeLock() {
+    if (!("wakeLock" in navigator)) return;
+    navigator.wakeLock.request("screen").then(function (lock) {
+      wakeLock = lock;
+    }).catch(function () { /* 取得できなくても続行 */ });
+  }
+  requestWakeLock();
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") requestWakeLock();
+  });
+})();
+</script>
+</body>
+</html>
