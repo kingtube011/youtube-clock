@@ -112,22 +112,61 @@
     from { transform: translate(-50%, -50%) rotate(0deg); }
     to { transform: translate(-50%, -50%) rotate(360deg); }
   }
-  /* 設定パネル */
+  /* 設定パネル: 下部シート（上部は素通しで時計プレビューが見える） */
   #settings-panel {
     position: fixed; inset: 0; z-index: 20; display: none;
-    background: rgba(0,0,0,0.55);
-    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+    background: transparent;
   }
   #settings-panel.open { display: block; }
   #settings-card {
-    position: absolute; left: 50%; top: 50%;
-    transform: translate(-50%, -50%);
-    width: min(92vw, 420px); max-height: 88vh; overflow-y: auto;
+    position: absolute; left: 50%; bottom: 0;
+    transform: translateX(-50%);
+    width: min(100vw, 520px);
+    max-height: 55vh; max-height: 55dvh; overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     background: rgba(28,28,32,0.96); color: #fff;
-    border-radius: 18px; padding: 20px;
+    border-radius: 18px 18px 0 0;
+    padding: 14px 20px calc(20px + env(safe-area-inset-bottom));
     font-size: 15px;
+    box-shadow: 0 -8px 32px rgba(0,0,0,0.45);
+    transition: opacity 0.15s ease, transform 0.15s ease;
   }
-  #settings-card h2 { font-size: 17px; font-weight: 600; margin-bottom: 14px; }
+  /* プレビュー長押し中: シートを隠して全体を確認 */
+  #settings-panel.previewing #settings-card {
+    opacity: 0; transform: translateX(-50%) translateY(24px);
+    pointer-events: none;
+  }
+  @media (min-width: 700px) {
+    #settings-card {
+      bottom: calc(16px + env(safe-area-inset-bottom));
+      width: min(92vw, 480px);
+      max-height: 70vh; max-height: 70dvh;
+      border-radius: 18px;
+    }
+  }
+  #settings-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 6px;
+  }
+  #settings-card h2 { font-size: 17px; font-weight: 600; }
+  #preview-hold {
+    border: 0; border-radius: 999px; flex: none;
+    background: rgba(255,255,255,0.16); color: #fff;
+    font-size: 13px; padding: 8px 14px; cursor: pointer;
+    touch-action: none; -webkit-touch-callout: none;
+    -webkit-user-select: none; user-select: none;
+  }
+  #preview-hold:active { background: rgba(255,255,255,0.32); }
+  #add-preset {
+    width: 100%; padding: 11px; border-radius: 12px; border: 0; margin-top: 10px;
+    background: rgba(255,255,255,0.16); color: #fff; font-size: 15px; cursor: pointer;
+  }
+  #add-preset:disabled { opacity: 0.4; cursor: default; }
+  .preset-del {
+    width: 36px; height: 36px; border-radius: 9px; border: 0; flex: none;
+    background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.75);
+    font-size: 14px; cursor: pointer;
+  }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,0.12); }
   .row label { flex: 1; }
   .row input[type=range] { flex: 1.2; accent-color: #fff; }
@@ -182,14 +221,11 @@
 </div>
 <div id="settings-panel">
   <div id="settings-card">
-    <h2>設定</h2>
+    <div id="settings-head"><h2>設定</h2><button id="preview-hold" type="button">長押しで全体表示</button></div>
     <div class="row"><label>動画URL / ID</label><input type="text" id="set-video" placeholder="URLまたは動画ID"></div>
     <div class="row"><label>このURLの保存先</label><select id="url-preset-target"></select><button class="preset-save" id="url-preset-save" title="URLと現在の設定を保存">💾</button></div>
-    <div class="row"><input type="text" class="preset-name" id="preset-name-0" placeholder="プリセット1"><input type="text" id="preset-0" placeholder="URL / 動画ID / 再生リスト"><button class="preset-save" data-preset="0" title="現在の設定を上書き保存">💾</button><button class="preset-play" data-preset="0">▶</button></div>
-    <div class="row"><input type="text" class="preset-name" id="preset-name-1" placeholder="プリセット2"><input type="text" id="preset-1" placeholder="URL / 動画ID / 再生リスト"><button class="preset-save" data-preset="1" title="現在の設定を上書き保存">💾</button><button class="preset-play" data-preset="1">▶</button></div>
-    <div class="row"><input type="text" class="preset-name" id="preset-name-2" placeholder="プリセット3"><input type="text" id="preset-2" placeholder="URL / 動画ID / 再生リスト"><button class="preset-save" data-preset="2" title="現在の設定を上書き保存">💾</button><button class="preset-play" data-preset="2">▶</button></div>
-    <div class="row"><input type="text" class="preset-name" id="preset-name-3" placeholder="プリセット4"><input type="text" id="preset-3" placeholder="URL / 動画ID / 再生リスト"><button class="preset-save" data-preset="3" title="現在の設定を上書き保存">💾</button><button class="preset-play" data-preset="3">▶</button></div>
-    <div class="row"><input type="text" class="preset-name" id="preset-name-4" placeholder="プリセット5"><input type="text" id="preset-4" placeholder="URL / 動画ID / 再生リスト"><button class="preset-save" data-preset="4" title="現在の設定を上書き保存">💾</button><button class="preset-play" data-preset="4">▶</button></div>
+    <div id="preset-list"></div>
+    <button id="add-preset" type="button">＋ プリセットを追加</button>
     <div class="row"><label>文字サイズ</label><input type="range" id="set-size" min="50" max="150" step="5"><span class="val" id="val-size"></span></div>
     <div class="row"><label>文字の太さ</label>
       <select id="set-weight">
@@ -272,7 +308,7 @@
     <button class="wide-btn" id="copy-settings-code">設定コードをコピー</button>
     <textarea id="settings-code" placeholder="復元する設定コードをここに貼り付け"></textarea>
     <button class="wide-btn" id="import-settings-code">貼り付けたコードを読み込む</button>
-    <div class="note">設定コードには設定とプリセット（名前・URL）が入ります。背景画像は含まれません。広告の検知はYouTube APIに公式イベントがないため推定です（検知できない広告や、再生リスト途中の広告は隠せない場合があります）。</div>
+    <div class="note">設定コードには設定とプリセット（名前・URL）が入ります。背景画像は含まれません。広告の検知はYouTube APIに公式イベントがないため推定です。本編が確認できるまで音は出ません（確認できない間は時計のみ表示になります）。</div>
   </div>
 </div>
 <div id="buttons">
@@ -315,21 +351,22 @@
     var vid = extractVideoId(input);
     if (!listId && !vid) return false;
     if (listId) {
-      expectedContentId = null; contentBaselineId = null; setAdMode(false);
+      // 切替の最初にミュートし、本編確認まで解除しない（fail-closed）
+      beginContentWait(null, listId);
       try { localStorage.setItem(STORAGE_KEY, "list:" + listId); } catch (e) {}
       if (player && typeof player.loadPlaylist === "function") {
         player.loadPlaylist({ list: listId, listType: "playlist", index: 0, startSeconds: 0 });
-        if (muted) player.mute();
+        forceMute();
       }
       videoId = vid || videoId;
     } else {
       videoId = vid;
-      expectedContentId = vid; contentBaselineId = vid; setAdMode(false);
+      beginContentWait(vid, null);
       updateRecordThumb(vid);
       try { localStorage.setItem(STORAGE_KEY, vid); } catch (e) {}
       if (player && typeof player.loadVideoById === "function") {
         player.loadVideoById({ videoId: vid });
-        if (muted) player.mute();
+        forceMute();
       }
     }
     return true;
@@ -350,25 +387,139 @@
   }
 
   var videoId = resolveVideoId();
-  // 広告推定検知用の状態（loadSourceからも参照する）
+  // 広告対策（fail-closed / 許可制）:
+  // 「広告を検知してミュート」ではなく「本編が確認できるまでミュート維持、
+  // 確認後にだけ解除」。YouTube APIに広告イベントはないため推定だが、
+  // 不確定な間は常に無音＋時計のみ表示に倒す。広告ブロックはしない。
   var expectedContentId = window.__initialPlaylist ? null : videoId;
-  var contentBaselineId = expectedContentId;
-  var adMode = false;
-  var adMutedByUs = false;
-  function setAdMode(on) {
-    if (adMode === on) return;
-    adMode = on;
-    document.body.classList.toggle("ad-mode", on);
-    if (!player) return;
+  var expectedPlaylistId = window.__initialPlaylist || null;
+  var contentConfirmed = false;   // 現在の本編を確認済みか
+  var confirmedContentId = null;  // 確認済み本編のID
+  var contentGeneration = 0;      // 切替世代（古いチェック結果を破棄）
+  var knownDurations = {};        // 本編ID -> 本編の長さ（確認時に学習）
+  var adMode = true;              // 未確定の間は時計のみ表示から開始
+  var adCheckTimer = null;
+  var playerError = false;
+  document.body.classList.add("ad-mode");
+
+  // 無条件ミュート（ユーザーの音声ON希望 muted=false でも本編未確定なら無音）
+  function forceMute() {
+    if (!player || typeof player.mute !== "function") return;
+    try { player.mute(); } catch (e) {}
+  }
+  // 音を出す唯一の経路。本編確認済み＋ユーザーが音声ONのときだけ解除する
+  function maybeUnmute() {
+    if (muted || !contentConfirmed || adMode) return;
+    if (!player || typeof player.unMute !== "function") return;
     try {
-      if (on) {
-        if (!muted) { player.mute(); adMutedByUs = true; }
-      } else if (adMutedByUs && !muted) {
-        player.unMute();
-        if (typeof settings !== "undefined" && settings) player.setVolume(settings.volume);
-        adMutedByUs = false;
-      }
+      player.unMute();
+      if (typeof settings !== "undefined" && settings) player.setVolume(settings.volume);
     } catch (e) {}
+  }
+  // 表示（時計のみ/通常）の切替。解除側でも maybeUnmute の条件を満たす時だけ音が出る
+  function setAdMode(on) {
+    if (adMode !== on) {
+      adMode = on;
+      document.body.classList.toggle("ad-mode", on);
+    }
+    if (on) forceMute(); else maybeUnmute();
+  }
+  // 動画/再生リスト切替・ループ再開の入口: 世代を進め、未確定に戻して即ミュート
+  function beginContentWait(expId, expListId) {
+    contentGeneration++;
+    expectedContentId = expId || null;
+    expectedPlaylistId = expListId || null;
+    contentConfirmed = false;
+    confirmedContentId = null;
+    playerError = false;
+    setAdMode(true);
+    forceMute();
+    scheduleAdCheck(0);
+  }
+  function scheduleAdCheck(delay) {
+    if (adCheckTimer) clearTimeout(adCheckTimer);
+    var gen = contentGeneration;
+    adCheckTimer = setTimeout(function () { adCheck(gen); }, delay);
+  }
+  /*AD-EVAL-START*/
+  // 本編かどうかの判定（純関数）。戻り値: "confirmed" | "ad" | "pending"
+  // s: {cur, dur, state, expectedId, playlistIds, playlistIndex, knownDuration, confirmedId}
+  function evaluateContent(s) {
+    if (!s.cur) return "pending"; // 空IDは確定とみなさない
+    var inPlaylist = !!(s.playlistIds && s.playlistIds.indexOf(s.cur) >= 0);
+    var isExpected = !!(s.expectedId && s.cur === s.expectedId);
+    if (s.expectedId && !isExpected) return "ad"; // 旧ID・広告ID
+    if (s.playlistIds && s.playlistIds.length && !inPlaylist) return "ad";
+    if (!isExpected && !inPlaylist) {
+      // 期待値が無い場合: 長尺/ライブが再生中なら本編、短尺は不確定
+      if ((s.dur === 0 || s.dur > 180) && s.state === 1) return "confirmed";
+      return "pending";
+    }
+    // 広告中も本編IDが返る場合への追加条件: 既知の本編長と大きく違えば広告
+    if (s.knownDuration && s.dur > 0 &&
+        Math.abs(s.dur - s.knownDuration) > Math.max(2, s.knownDuration * 0.03)) {
+      return "ad";
+    }
+    // 再生リストの現在位置とIDがずれている間は遷移中として確定しない
+    if (inPlaylist && s.playlistIndex >= 0 && s.playlistIds[s.playlistIndex] !== s.cur) {
+      return "pending";
+    }
+    // 初回確定は再生開始（state=1）を確認してから。確定済み同一IDの
+    // バッファリング等では確定を維持する
+    if (s.state !== 1 && s.cur !== s.confirmedId) return "pending";
+    return "confirmed";
+  }
+  /*AD-EVAL-END*/
+  function adCheck(gen) {
+    if (gen !== contentGeneration) return; // 古い世代の結果は破棄
+    var result = "pending";
+    var cur = "";
+    var dur = 0;
+    if (player && typeof player.getVideoData === "function") {
+      try {
+        var data = player.getVideoData() || {};
+        cur = data.video_id || "";
+        dur = (typeof player.getDuration === "function") ? (player.getDuration() || 0) : 0;
+        var state = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
+        var playlistIds = null;
+        var playlistIndex = -1;
+        if (expectedPlaylistId) {
+          if (typeof player.getPlaylist === "function") playlistIds = player.getPlaylist();
+          if (typeof player.getPlaylistIndex === "function") playlistIndex = player.getPlaylistIndex();
+        }
+        result = evaluateContent({
+          cur: cur, dur: dur, state: state,
+          expectedId: expectedContentId,
+          playlistIds: playlistIds, playlistIndex: playlistIndex,
+          knownDuration: cur ? knownDurations[cur] : null,
+          confirmedId: confirmedContentId
+        });
+      } catch (e) { result = "pending"; }
+    }
+    if (gen !== contentGeneration) return;
+    if (result === "confirmed") {
+      playerError = false;
+      var wasConfirmed = contentConfirmed && confirmedContentId === cur;
+      contentConfirmed = true;
+      confirmedContentId = cur;
+      if (dur > 0) knownDurations[cur] = dur;
+      setAdMode(false);
+      maybeUnmute();
+      if (wasConfirmed && !muted && player && typeof player.isMuted === "function") {
+        try { if (player.isMuted()) maybeUnmute(); } catch (e) {}
+      }
+      scheduleAdCheck(1000); // 確定後もミッドロール監視を1秒間隔で継続
+    } else if (playerError) {
+      contentConfirmed = false;
+      forceMute();
+      scheduleAdCheck(1000);
+    } else {
+      // 広告・不確定: ミュート維持＋時計のみ。短い間隔で本編確定を待つ
+      contentConfirmed = false;
+      setAdMode(true);
+      forceMute();
+      scheduleAdCheck(250);
+    }
   }
   function updateRecordThumb(id) {
     if (!id) return;
@@ -413,12 +564,42 @@
           } else {
             e.target.playVideo();
           }
+          scheduleAdCheck(0);
         },
         onStateChange: function (e) {
-          // ライブ配信が終了/停止したら再再生を試みる
           if (e.data === YT.PlayerState.ENDED && window.__clockLoop !== false) {
-            e.target.seekTo(0); e.target.playVideo();
+            var atPlaylistEnd = false;
+            if (expectedPlaylistId) {
+              try {
+                var ids = e.target.getPlaylist() || [];
+                atPlaylistEnd = ids.length > 0 &&
+                  e.target.getPlaylistIndex() >= ids.length - 1;
+              } catch (err) {}
+            }
+            if (!expectedPlaylistId || atPlaylistEnd) {
+              // ループ再開も切替として扱い、本編再確認までミュート維持
+              beginContentWait(expectedContentId, expectedPlaylistId);
+              if (expectedPlaylistId && typeof e.target.playVideoAt === "function") {
+                e.target.playVideoAt(0);
+              } else {
+                e.target.seekTo(0); e.target.playVideo();
+              }
+              forceMute();
+              return;
+            }
           }
+          // 状態変化のたびに即時チェック（ポーリング待ちの音漏れを防ぐ）
+          scheduleAdCheck(0);
+        },
+        onError: function () {
+          // 再生不可（埋め込み無効等）: 音は出さず、エラー画面は見せる
+          playerError = true;
+          contentConfirmed = false;
+          confirmedContentId = null;
+          forceMute();
+          adMode = false;
+          document.body.classList.remove("ad-mode");
+          scheduleAdCheck(1000);
         }
       }
     });
@@ -427,16 +608,17 @@
   // 音声ON/OFF（ユーザーのタップが起点なのでiOSでも解除できる）
   var muteBtn = document.getElementById("mute-btn");
   muteBtn.addEventListener("click", function () {
-    if (!player || typeof player.unMute !== "function") return;
     if (muted) {
       muted = false;
       muteBtn.textContent = "🔊";
-      if (!adMode) {
-        player.unMute();
-        player.setVolume((typeof settings !== "undefined" && settings) ? settings.volume : 100);
+      // 本編未確定なら今は解除しない。確定した時点で自動で音が出る
+      if (player && typeof player.playVideo === "function") {
+        try { player.playVideo(); } catch (e) {}
       }
+      maybeUnmute();
+      if (!contentConfirmed) scheduleAdCheck(0);
     } else {
-      player.mute(); muted = true;
+      forceMute(); muted = true;
       muteBtn.textContent = "🔇";
     }
   });
@@ -444,7 +626,7 @@
   // 時計設定
   var SETTINGS_KEY = "youtube-clock-settings";
   var SETTINGS_VERSION = 3;
-  var PRESET_COUNT = 5;
+  var PRESET_MAX = 20; // プリセット上限（＋ボタンで追加）
   var FONT_STACKS = {
     system: '-apple-system, "Hiragino Sans", sans-serif',
     hiragino: '"Hiragino Sans", -apple-system, sans-serif',
@@ -501,8 +683,15 @@
       }
     }
     var src = (hadSaved && Array.isArray(saved.presets)) ? saved.presets : cloneJson(defs.presets);
+    var mig0 = (hadSaved && saved.__migrations && typeof saved.__migrations === "object")
+      ? saved.__migrations : {};
+    // 旧版（5枠固定）からの初回移行だけ5枠まで補う。以後は保存件数をそのまま
+    // 保持するので、＋で増やした分も✕で減らした分も次回起動で戻らない（上限20）
+    var presetCount = mig0.presetDynamic
+      ? Math.max(1, Math.min(20, src.length))
+      : Math.max(5, Math.min(20, src.length));
     s.presets = [];
-    for (var i = 0; i < 5; i++) {
+    for (var i = 0; i < presetCount; i++) {
       var pr = src[i];
       if (typeof pr === "string") {
         s.presets.push({ name: "", url: pr, snapshot: null });
@@ -522,6 +711,7 @@
       }
     }
     mig.recordOffV3 = true;
+    mig.presetDynamic = true;
     s.__migrations = mig;
     s.__version = 3;
     return s;
@@ -645,7 +835,7 @@
     merged.__migrations = settings.__migrations;
     merged.__version = SETTINGS_VERSION;
     settings = merged;
-    if (player && !muted && !adMode) {
+    if (player && !muted && contentConfirmed) {
       try { player.setVolume(settings.volume); } catch (e) {}
     }
   }
@@ -664,14 +854,7 @@
   var panel = document.getElementById("settings-panel");
   function syncPanel() {
     document.getElementById("set-video").value = videoId;
-    ensurePresets();
-    for (var pi = 0; pi < PRESET_COUNT; pi++) {
-      var pr = settings.presets[pi];
-      document.getElementById("preset-" + pi).value =
-        (pr && typeof pr === "object") ? (pr.url || "") : (pr || "");
-      document.getElementById("preset-name-" + pi).value =
-        (pr && typeof pr === "object") ? (pr.name || "") : "";
-    }
+    renderPresets();
     document.getElementById("set-size").value = settings.size;
     document.getElementById("set-weight").value = settings.weight;
     document.getElementById("set-color").value = settings.color;
@@ -707,13 +890,13 @@
     var cur = sel.value;
     ensurePresets();
     sel.innerHTML = "";
-    for (var i = 0; i < PRESET_COUNT; i++) {
+    for (var i = 0; i < settings.presets.length; i++) {
       var opt = document.createElement("option");
       opt.value = String(i);
       opt.textContent = settings.presets[i].name || ("プリセット" + (i + 1));
       sel.appendChild(opt);
     }
-    if (cur !== "" && Number(cur) < PRESET_COUNT) sel.value = cur;
+    if (cur !== "" && Number(cur) < settings.presets.length) sel.value = cur;
   }
   document.getElementById("settings-btn").addEventListener("click", function () {
     syncPanel(); panel.classList.add("open");
@@ -722,9 +905,21 @@
     var inputVal = document.getElementById("set-video").value;
     if (inputVal && inputVal !== videoId) loadSource(inputVal);
     panel.classList.remove("open");
+    panel.classList.remove("previewing");
     scheduleAutoHide();
   }
   document.getElementById("close-settings").addEventListener("click", closePanel);
+  // 長押し中だけシートを隠して全体表示（離すと戻る）
+  (function () {
+    var holdBtn = document.getElementById("preview-hold");
+    function showPreview(e) { e.preventDefault(); panel.classList.add("previewing"); }
+    function hidePreview() { panel.classList.remove("previewing"); }
+    holdBtn.addEventListener("pointerdown", showPreview);
+    holdBtn.addEventListener("pointerup", hidePreview);
+    holdBtn.addEventListener("pointerleave", hidePreview);
+    holdBtn.addEventListener("pointercancel", hidePreview);
+    holdBtn.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  })();
   panel.addEventListener("click", function (e) { if (e.target === panel) closePanel(); });
   document.getElementById("reset-settings").addEventListener("click", function () {
     settings = migrateSettings({}, defaults);
@@ -766,7 +961,7 @@
   document.getElementById("set-volume").addEventListener("input", function (e) {
     settings.volume = Number(e.target.value);
     saveSettings(); applySettings();
-    if (player && !muted && !adMode) {
+    if (player && !muted && contentConfirmed) {
       try { player.setVolume(settings.volume); } catch (err) {}
     }
   });
@@ -776,55 +971,141 @@
     if (settings.showWeather) fetchWeather();
   });
 
-  // プリセット（最大3つ、名前・URL・全設定を保存）
+  // プリセット（名前・URL・全設定を保存。＋で追加、✕で削除、上限20・最低1件）
   function ensurePresets() {
-    if (!Array.isArray(settings.presets)) settings.presets = cloneJson(defaults.presets);
-    for (var i = 0; i < PRESET_COUNT; i++) {
+    if (!Array.isArray(settings.presets) || settings.presets.length === 0) {
+      settings.presets = cloneJson(defaults.presets);
+    }
+    if (settings.presets.length > PRESET_MAX) {
+      settings.presets = settings.presets.slice(0, PRESET_MAX);
+    }
+    for (var i = 0; i < settings.presets.length; i++) {
       if (typeof settings.presets[i] === "string") {
         settings.presets[i] = { name: "", url: settings.presets[i], snapshot: null };
-      } else if (!settings.presets[i]) {
+      } else if (!settings.presets[i] || typeof settings.presets[i] !== "object") {
         settings.presets[i] = { name: "", url: "", snapshot: null };
       }
     }
   }
-  ensurePresets();
-  for (var pj = 0; pj < PRESET_COUNT; pj++) {
-    (function (idx) {
-      document.getElementById("preset-" + idx).addEventListener("input", function (e) {
+  function renderPresets() {
+    ensurePresets();
+    var list = document.getElementById("preset-list");
+    list.innerHTML = "";
+    settings.presets.forEach(function (pr, idx) {
+      var row = document.createElement("div");
+      row.className = "row";
+      var nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.className = "preset-name";
+      nameInput.id = "preset-name-" + idx;
+      nameInput.placeholder = "プリセット" + (idx + 1);
+      nameInput.value = pr.name || "";
+      nameInput.addEventListener("input", function (e) {
         ensurePresets();
-        settings.presets[idx].url = e.target.value.trim();
-        saveSettings();
-      });
-      document.getElementById("preset-name-" + idx).addEventListener("input", function (e) {
-        ensurePresets();
+        if (!settings.presets[idx]) return;
         settings.presets[idx].name = e.target.value.trim();
         saveSettings();
         syncTargetOptions();
       });
-    })(pj);
-  }
-  var saveBtns = document.querySelectorAll(".preset-save[data-preset]");
-  for (var ps = 0; ps < saveBtns.length; ps++) {
-    saveBtns[ps].addEventListener("click", function (e) {
-      var btn = e.currentTarget;
-      var idx = Number(btn.getAttribute("data-preset"));
-      ensurePresets();
-      // 現在の設定で何度でも上書き保存
-      settings.presets[idx].snapshot = makeSnapshot();
-      var fieldUrl = document.getElementById("preset-" + idx).value.trim();
-      if (fieldUrl) {
-        settings.presets[idx].url = fieldUrl;
-      } else {
-        settings.presets[idx].url = document.getElementById("set-video").value || videoId;
-        document.getElementById("preset-" + idx).value = settings.presets[idx].url;
-      }
-      settings.presets[idx].name = document.getElementById("preset-name-" + idx).value.trim();
-      saveSettings();
-      syncTargetOptions();
-      btn.textContent = "✓";
-      setTimeout(function () { btn.textContent = "💾"; }, 1200);
+      var urlInput = document.createElement("input");
+      urlInput.type = "text";
+      urlInput.id = "preset-" + idx;
+      urlInput.placeholder = "URL / 動画ID / 再生リスト";
+      urlInput.value = pr.url || "";
+      urlInput.addEventListener("input", function (e) {
+        ensurePresets();
+        if (!settings.presets[idx]) return;
+        settings.presets[idx].url = e.target.value.trim();
+        saveSettings();
+      });
+      var saveBtn = document.createElement("button");
+      saveBtn.className = "preset-save";
+      saveBtn.title = "現在の設定を上書き保存";
+      saveBtn.textContent = "💾";
+      saveBtn.addEventListener("click", function () {
+        ensurePresets();
+        if (!settings.presets[idx]) return;
+        // 現在の設定で何度でも上書き保存
+        settings.presets[idx].snapshot = makeSnapshot();
+        var fieldUrl = urlInput.value.trim();
+        if (fieldUrl) {
+          settings.presets[idx].url = fieldUrl;
+        } else {
+          settings.presets[idx].url = document.getElementById("set-video").value || videoId;
+          urlInput.value = settings.presets[idx].url;
+        }
+        settings.presets[idx].name = nameInput.value.trim();
+        saveSettings();
+        syncTargetOptions();
+        saveBtn.textContent = "✓";
+        setTimeout(function () { saveBtn.textContent = "💾"; }, 1200);
+      });
+      var playBtn = document.createElement("button");
+      playBtn.className = "preset-play";
+      playBtn.textContent = "▶";
+      playBtn.addEventListener("click", function () {
+        ensurePresets();
+        var cur = settings.presets[idx];
+        if (!cur) return;
+        var url = urlInput.value;
+        if (!extractVideoId(url) && !extractPlaylistId(url)) {
+          alert("プリセットにURL・動画ID・再生リストを入力してください"); return;
+        }
+        if (cur.snapshot) {
+          applySnapshot(cur.snapshot);
+          saveSettings(); syncPanel(); applySettings();
+        }
+        document.getElementById("set-video").value = url;
+        loadSource(url);
+        panel.classList.remove("open");
+        panel.classList.remove("previewing");
+        scheduleAutoHide();
+      });
+      var delBtn = document.createElement("button");
+      delBtn.className = "preset-del";
+      delBtn.title = "このプリセットを削除";
+      delBtn.textContent = "✕";
+      delBtn.addEventListener("click", function () {
+        ensurePresets();
+        if (settings.presets.length <= 1) return; // 最低1件は残す
+        var target = settings.presets[idx];
+        if (target && (target.name || target.url) &&
+            !confirm("このプリセットを削除しますか？")) return;
+        settings.presets.splice(idx, 1);
+        saveSettings();
+        renderPresets();
+        syncTargetOptions();
+      });
+      row.appendChild(nameInput);
+      row.appendChild(urlInput);
+      row.appendChild(saveBtn);
+      row.appendChild(playBtn);
+      row.appendChild(delBtn);
+      list.appendChild(row);
     });
+    var addBtn = document.getElementById("add-preset");
+    if (addBtn) {
+      addBtn.disabled = settings.presets.length >= PRESET_MAX;
+      addBtn.textContent = settings.presets.length >= PRESET_MAX
+        ? "プリセットは上限（" + PRESET_MAX + "件）です"
+        : "＋ プリセットを追加";
+    }
   }
+  ensurePresets();
+  renderPresets();
+  document.getElementById("add-preset").addEventListener("click", function () {
+    ensurePresets();
+    if (settings.presets.length >= PRESET_MAX) return;
+    settings.presets.push({ name: "", url: "", snapshot: null });
+    saveSettings();
+    renderPresets();
+    syncTargetOptions();
+    var newName = document.getElementById("preset-name-" + (settings.presets.length - 1));
+    if (newName) {
+      newName.scrollIntoView({ block: "nearest" });
+      newName.focus();
+    }
+  });
   // URL入力欄から保存先プリセットを選んで保存（URL＋現在の設定）
   document.getElementById("url-preset-save").addEventListener("click", function (e) {
     var btn = e.currentTarget;
@@ -834,33 +1115,15 @@
       alert("動画URL / IDにURL・動画ID・再生リストを入力してください"); return;
     }
     ensurePresets();
+    if (!settings.presets[idx]) return;
     settings.presets[idx].url = url;
     settings.presets[idx].snapshot = makeSnapshot();
-    document.getElementById("preset-" + idx).value = url;
+    var field = document.getElementById("preset-" + idx);
+    if (field) field.value = url;
     saveSettings();
     btn.textContent = "✓";
     setTimeout(function () { btn.textContent = "💾"; }, 1200);
   });
-  var presetBtns = document.querySelectorAll(".preset-play");
-  for (var pk = 0; pk < presetBtns.length; pk++) {
-    presetBtns[pk].addEventListener("click", function (e) {
-      var idx = Number(e.currentTarget.getAttribute("data-preset"));
-      ensurePresets();
-      var pr = settings.presets[idx];
-      var url = document.getElementById("preset-" + idx).value;
-      if (!extractVideoId(url) && !extractPlaylistId(url)) {
-        alert("プリセットにURL・動画ID・再生リストを入力してください"); return;
-      }
-      if (pr.snapshot) {
-        applySnapshot(pr.snapshot);
-        saveSettings(); syncPanel(); applySettings();
-      }
-      document.getElementById("set-video").value = url;
-      loadSource(url);
-      panel.classList.remove("open");
-      scheduleAutoHide();
-    });
-  }
 
   // ボタン自動非表示（画面タップで再表示）
   var hideTimer = null;
@@ -1007,34 +1270,8 @@
   fetchWeather();
   setInterval(fetchWeather, 30 * 60 * 1000);
 
-  // 広告の推定検知: IFrame APIに広告イベントはないため、
-  // 再生中IDが本編と違い、かつ短尺（180秒以下）の場合を広告とみなす。
-  // 再生リストでは本編確定前の短尺のみ対象（短い曲を誤って隠さないため）。
-  function adCheck() {
-    if (!player || typeof player.getVideoData !== "function") return;
-    try {
-      var data = player.getVideoData() || {};
-      var cur = data.video_id || "";
-      if (!cur) return;
-      var dur = (typeof player.getDuration === "function") ? player.getDuration() : 0;
-      var state = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
-      if (expectedContentId && cur === expectedContentId) {
-        contentBaselineId = cur;
-        setAdMode(false);
-        return;
-      }
-      if (dur === 0 || dur > 180) {
-        // ライブ／長尺は本編として基準を更新
-        if (state === 1) { contentBaselineId = cur; setAdMode(false); }
-        return;
-      }
-      if (expectedContentId && cur !== expectedContentId) { setAdMode(true); return; }
-      if (!expectedContentId && !contentBaselineId && dur > 0 && dur <= 90 && state === 1) {
-        setAdMode(true);
-      }
-    } catch (e) {}
-  }
-  setInterval(adCheck, 1000);
+  // 広告監視は adCheck の自己スケジューリング（未確定250ms / 確定後1秒）
+  scheduleAdCheck(0);
 
   // 設定コードのコピー／復元
   document.getElementById("copy-settings-code").addEventListener("click", function (e) {
