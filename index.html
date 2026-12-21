@@ -152,13 +152,38 @@
   #add-schedule:disabled { opacity: 0.4; cursor: default; }
   .sched-time { width: 104px; flex: none !important; color-scheme: dark; }
   .sched-sep { flex: none; opacity: 0.6; }
+  /* スケジュール行: 1段目=時刻、2段目=プリセット選択＋URL＋貼り付け */
+  .sched-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 9px 0; border-top: 1px solid rgba(255,255,255,0.12);
+  }
+  .sched-row select, .sched-row input[type=text], .sched-row input[type=time] {
+    background: rgba(255,255,255,0.12); color: #fff; border: 0;
+    border-radius: 8px; padding: 7px 9px; font-size: 16px;
+  }
+  .sched-preset { flex: 1 1 120px; min-width: 0; }
+  .sched-url { flex: 2 1 150px; min-width: 0; }
+  /* プリセット行: 1段目=名前＋操作ボタン、2段目=URL＋貼り付け */
+  .preset-row { flex-wrap: wrap; gap: 8px; }
+  .preset-row .preset-name { order: 1; flex: 1 1 auto !important; width: auto; min-width: 0; }
+  .preset-row .preset-save { order: 2; }
+  .preset-row .preset-play { order: 3; }
+  .preset-row .preset-del { order: 4; }
+  .preset-row .preset-url { order: 5; flex: 1 1 calc(100% - 52px); min-width: 0; }
+  .preset-row .paste-btn { order: 6; }
+  .paste-btn {
+    width: 40px; height: 36px; border-radius: 9px; border: 0; flex: none;
+    background: rgba(255,255,255,0.16); color: #fff; font-size: 14px; cursor: pointer;
+  }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,0.12); }
   .row label { flex: 1; }
   .row input[type=range] { flex: 1.2; accent-color: #fff; }
   .row select, .row input[type=text], .row input[type=color], .row input[type=time] {
     background: rgba(255,255,255,0.12); color: #fff; border: 0;
-    border-radius: 8px; padding: 7px 9px; font-size: 15px;
+    border-radius: 8px; padding: 7px 9px;
+    font-size: 16px; /* 16px未満だとiOSがフォーカス時に自動ズームする */
   }
+  .row select { min-width: 0; }
   .row input[type=text] { flex: 1.2; min-width: 0; }
   .row input[type=checkbox] {
     -webkit-appearance: none; appearance: none;
@@ -207,7 +232,7 @@
   <div id="settings-card">
     <div id="settings-head"><h2>設定</h2><button id="preview-hold" type="button">長押しで全体表示</button></div>
     <div class="group-head">動画・プリセット</div>
-    <div class="row"><label>動画URL / ID</label><input type="text" id="set-video" placeholder="URLまたは動画ID"></div>
+    <div class="row"><label>動画URL / ID</label><input type="text" id="set-video" placeholder="URLまたは動画ID"><button class="paste-btn" id="paste-video" type="button" title="クリップボードから貼り付け">📋</button></div>
     <div class="row"><label>このURLの保存先</label><select id="url-preset-target"></select><button class="preset-save" id="url-preset-save" title="URLと現在の設定を保存">💾</button></div>
     <div id="preset-list"></div>
     <button id="add-preset" type="button">＋ プリセットを追加</button>
@@ -216,7 +241,7 @@
     <div class="row"><label>スケジュール再生を使う</label><input type="checkbox" id="set-schedule"></div>
     <div id="schedule-list"></div>
     <button id="add-schedule" type="button">＋ スケジュールを追加</button>
-    <div class="note">指定した時間帯にその動画／ライブへ自動で切り替えます。該当なしの時間帯は今の再生を続けます。手動でプリセット等を再生した場合は、次の時間帯の切り替わりまで手動再生を優先します。</div>
+    <div class="note">指定した時間帯にその動画／ライブへ自動で切り替えます。プリセットを選ぶと、そのプリセットのURL（と保存済みの設定）で再生し、プリセット側のURLを変えると追従します。該当なしの時間帯は今の再生を続けます。手動でプリセット等を再生した場合は、次の時間帯の切り替わりまで手動再生を優先します。</div>
     <div class="group-head">時計の見た目</div>
     <div class="row"><label>文字サイズ</label><input type="range" id="set-size" min="50" max="150" step="5"><span class="val" id="val-size"></span></div>
     <div class="row"><label>文字の太さ</label>
@@ -363,7 +388,30 @@
   function scheduleKeyOf(idx, schedules) {
     if (idx < 0 || !schedules || !schedules[idx]) return null;
     var sc = schedules[idx];
-    return idx + "|" + sc.start + "|" + sc.end + "|" + String(sc.url || "").trim();
+    return idx + "|" + sc.start + "|" + sc.end + "|" +
+      String(sc.presetId || "") + "|" + String(sc.url || "").trim();
+  }
+  // スケジュール行の実効URL: プリセット参照があればそのプリセットの現在URL
+  // （プリセット側の変更に追従）。参照先が消えていれば行に保存済みのURLを使う
+  function resolveScheduleUrl(sc, presets) {
+    if (sc && sc.presetId && Array.isArray(presets)) {
+      for (var i = 0; i < presets.length; i++) {
+        if (presets[i] && presets[i].id === sc.presetId) {
+          return String(presets[i].url || "").trim();
+        }
+      }
+    }
+    return String((sc && sc.url) || "").trim();
+  }
+  function resolvedSchedules(schedules, presets) {
+    if (!Array.isArray(schedules)) return [];
+    return schedules.map(function (sc) {
+      return {
+        start: sc && sc.start, end: sc && sc.end,
+        presetId: (sc && sc.presetId) || null,
+        url: resolveScheduleUrl(sc, presets)
+      };
+    });
   }
   /*SCHEDULE-END*/
   // スケジュール再生の状態（手動再生を次の境界まで優先する）
@@ -699,7 +747,7 @@
     hour12: false, padHour: true, shadow: true, autoHide: true,
     loop: true, blur: 2, dateRatio: 100, gap: 2, dateWeight: "800",
     letterSpacing: 2,
-    scheduleEnabled: false, schedules: [{ start: "22:00", end: "06:00", url: "" }],
+    scheduleEnabled: false, schedules: [{ start: "22:00", end: "06:00", url: "", presetId: null }],
     volume: 100, font: "system", layoutOrder: "time-date", align: "center",
     showWeather: true, presets: [
       { name: "夜チル", url: "https://www.youtube.com/live/92PvEVG0sKI", snapshot: null },
@@ -711,6 +759,10 @@
   };
   /*MIGRATION-START*/
   function cloneJson(o) { return JSON.parse(JSON.stringify(o)); }
+  // プリセットの安定ID（スケジュールからの参照用。削除で番号がずれても壊れない）
+  function makePresetId() {
+    return "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
   // 既存設定を保持したまま移行する（破棄しない）。
   // - 保存済みの全項目・プリセット（名前/URL/スナップショット）をそのまま残す
   // - 足りない新項目だけデフォルトで補い、プリセットは5枠まで空きを足す
@@ -732,15 +784,21 @@
       ? Math.max(1, Math.min(20, src.length))
       : Math.max(5, Math.min(20, src.length));
     s.presets = [];
+    var seenIds = {};
     for (var i = 0; i < presetCount; i++) {
       var pr = src[i];
+      var entry;
       if (typeof pr === "string") {
-        s.presets.push({ name: "", url: pr, snapshot: null });
+        entry = { name: "", url: pr, snapshot: null };
       } else if (pr && typeof pr === "object") {
-        s.presets.push({ name: pr.name || "", url: pr.url || "", snapshot: pr.snapshot || null });
+        entry = { name: pr.name || "", url: pr.url || "", snapshot: pr.snapshot || null };
+        if (typeof pr.id === "string" && pr.id) entry.id = pr.id;
       } else {
-        s.presets.push({ name: "", url: "", snapshot: null });
+        entry = { name: "", url: "", snapshot: null };
       }
+      if (!entry.id || seenIds[entry.id]) entry.id = makePresetId();
+      seenIds[entry.id] = true;
+      s.presets.push(entry);
     }
     var mig = (hadSaved && saved.__migrations && typeof saved.__migrations === "object")
       ? cloneJson(saved.__migrations) : {};
@@ -763,13 +821,16 @@
         s.schedules.push({
           start: /^([01]\d|2[0-3]):[0-5]\d$/.test(sc.start || "") ? sc.start : "22:00",
           end: /^([01]\d|2[0-3]):[0-5]\d$/.test(sc.end || "") ? sc.end : "06:00",
-          url: String(sc.url || "")
+          url: String(sc.url || ""),
+          presetId: (typeof sc.presetId === "string" && sc.presetId) ? sc.presetId : null
         });
       } else {
-        s.schedules.push({ start: "22:00", end: "06:00", url: "" });
+        s.schedules.push({ start: "22:00", end: "06:00", url: "", presetId: null });
       }
     }
-    if (s.schedules.length === 0) s.schedules.push({ start: "22:00", end: "06:00", url: "" });
+    if (s.schedules.length === 0) {
+      s.schedules.push({ start: "22:00", end: "06:00", url: "", presetId: null });
+    }
     s.scheduleEnabled = !!(hadSaved && saved.scheduleEnabled);
     mig.presetDynamic = true;
     s.__migrations = mig;
@@ -957,6 +1018,8 @@
     if (cur !== "" && Number(cur) < settings.presets.length) sel.value = cur;
   }
   document.getElementById("settings-btn").addEventListener("click", function () {
+    var card = document.getElementById("settings-card");
+    card.style.bottom = ""; card.style.maxHeight = ""; // キーボード対策の残りを戻す
     syncPanel(); panel.classList.add("open");
   });
   function closePanel() {
@@ -979,6 +1042,77 @@
     holdBtn.addEventListener("contextmenu", function (e) { e.preventDefault(); });
   })();
   panel.addEventListener("click", function (e) { if (e.target === panel) closePanel(); });
+
+  // クリップボードから貼り付け（iOSでは許可プロンプトが出る場合がある）
+  function pasteInto(input, btn) {
+    function flash(mark) {
+      if (!btn) return;
+      btn.textContent = mark;
+      setTimeout(function () { btn.textContent = "📋"; }, 1200);
+    }
+    function fallback() {
+      // 取得できない場合は欄にフォーカスして手動貼り付け（長押し→ペースト）を促す
+      flash("✕");
+      input.focus();
+      try { input.select(); } catch (e) {}
+    }
+    if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
+      fallback();
+      return;
+    }
+    navigator.clipboard.readText().then(function (text) {
+      text = String(text || "").trim();
+      if (!text) { fallback(); return; }
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      flash("✓");
+    }).catch(fallback);
+  }
+  function makePasteButton(input) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "paste-btn";
+    btn.title = "クリップボードから貼り付け";
+    btn.textContent = "📋";
+    btn.addEventListener("click", function () { pasteInto(input, btn); });
+    return btn;
+  }
+  document.getElementById("paste-video").addEventListener("click", function (e) {
+    pasteInto(document.getElementById("set-video"), e.currentTarget);
+  });
+
+  // キーボード対策: iPhoneで入力時に設定シートをキーボードの上へ持ち上げ、
+  // 入力欄が見える状態を保つ。閉じたら元の位置に戻る。PCでは何もしない
+  (function () {
+    var card = document.getElementById("settings-card");
+    var vv = window.visualViewport;
+    if (!vv) return;
+    function adjust() {
+      if (!panel.classList.contains("open")) {
+        card.style.bottom = ""; card.style.maxHeight = "";
+        return;
+      }
+      var kb = window.innerHeight - vv.height - vv.offsetTop;
+      if (kb > 80) {
+        card.style.bottom = kb + "px";
+        card.style.maxHeight = Math.max(220, Math.round(vv.height * 0.92)) + "px";
+      } else {
+        card.style.bottom = ""; card.style.maxHeight = "";
+      }
+    }
+    vv.addEventListener("resize", adjust);
+    vv.addEventListener("scroll", adjust);
+    panel.addEventListener("focusin", function (e) {
+      var el = e.target;
+      setTimeout(function () {
+        adjust();
+        if (el && typeof el.scrollIntoView === "function") {
+          try { el.scrollIntoView({ block: "center" }); } catch (err) {}
+        }
+      }, 80);
+    });
+    panel.addEventListener("focusout", function () { setTimeout(adjust, 80); });
+  })();
   document.getElementById("reset-settings").addEventListener("click", function () {
     settings = migrateSettings({}, defaults);
     saveSettings(); syncPanel(); applySettings();
@@ -1037,6 +1171,7 @@
       } else if (!settings.presets[i] || typeof settings.presets[i] !== "object") {
         settings.presets[i] = { name: "", url: "", snapshot: null };
       }
+      if (!settings.presets[i].id) settings.presets[i].id = makePresetId();
     }
   }
   function renderPresets() {
@@ -1045,7 +1180,7 @@
     list.innerHTML = "";
     settings.presets.forEach(function (pr, idx) {
       var row = document.createElement("div");
-      row.className = "row";
+      row.className = "row preset-row";
       var nameInput = document.createElement("input");
       nameInput.type = "text";
       nameInput.className = "preset-name";
@@ -1058,9 +1193,11 @@
         settings.presets[idx].name = e.target.value.trim();
         saveSettings();
         syncTargetOptions();
+        renderSchedules(); // スケジュールのプリセット選択肢の表示名も更新
       });
       var urlInput = document.createElement("input");
       urlInput.type = "text";
+      urlInput.className = "preset-url";
       urlInput.id = "preset-" + idx;
       urlInput.placeholder = "URL / 動画ID / 再生リスト";
       urlInput.value = pr.url || "";
@@ -1069,6 +1206,7 @@
         if (!settings.presets[idx]) return;
         settings.presets[idx].url = e.target.value.trim();
         saveSettings();
+        renderSchedules(); // 参照中のスケジュール行の表示URLも追従（再生切替は定期チェックで）
       });
       var saveBtn = document.createElement("button");
       saveBtn.className = "preset-save";
@@ -1127,9 +1265,11 @@
         saveSettings();
         renderPresets();
         syncTargetOptions();
+        renderSchedules(); // 参照していた行は保存済みURL表示に戻る
       });
       row.appendChild(nameInput);
       row.appendChild(urlInput);
+      row.appendChild(makePasteButton(urlInput));
       row.appendChild(saveBtn);
       row.appendChild(playBtn);
       row.appendChild(delBtn);
@@ -1148,10 +1288,11 @@
   document.getElementById("add-preset").addEventListener("click", function () {
     ensurePresets();
     if (settings.presets.length >= PRESET_MAX) return;
-    settings.presets.push({ name: "", url: "", snapshot: null });
+    settings.presets.push({ name: "", url: "", snapshot: null, id: makePresetId() });
     saveSettings();
     renderPresets();
     syncTargetOptions();
+    renderSchedules();
     var newName = document.getElementById("preset-name-" + (settings.presets.length - 1));
     if (newName) {
       newName.scrollIntoView({ block: "nearest" });
@@ -1173,32 +1314,48 @@
     var field = document.getElementById("preset-" + idx);
     if (field) field.value = url;
     saveSettings();
+    renderSchedules();
     btn.textContent = "✓";
     setTimeout(function () { btn.textContent = "💾"; }, 1200);
   });
 
   // スケジュール再生（時間帯ごとに流す動画/ライブを指定、上限10行）
+  // 行はURL直接入力かプリセット参照（presetId）。参照時はプリセット側の
+  // URL変更に追従し、保存済み設定（スナップショット）も適用する
   var SCHEDULE_MAX = 10;
   function ensureSchedules() {
     if (!Array.isArray(settings.schedules) || settings.schedules.length === 0) {
-      settings.schedules = [{ start: "22:00", end: "06:00", url: "" }];
+      settings.schedules = [{ start: "22:00", end: "06:00", url: "", presetId: null }];
     }
     if (settings.schedules.length > SCHEDULE_MAX) {
       settings.schedules = settings.schedules.slice(0, SCHEDULE_MAX);
     }
   }
+  function findPresetById(id) {
+    if (!id || !Array.isArray(settings.presets)) return null;
+    for (var i = 0; i < settings.presets.length; i++) {
+      if (settings.presets[i] && settings.presets[i].id === id) return settings.presets[i];
+    }
+    return null;
+  }
+  function currentResolvedSchedules() {
+    ensurePresets();
+    return resolvedSchedules(settings.schedules, settings.presets);
+  }
   function currentScheduleKey() {
     if (typeof settings === "undefined" || !settings || !settings.scheduleEnabled) return null;
     var now = new Date();
-    var idx = scheduleActiveIndex(now.getHours() * 60 + now.getMinutes(), settings.schedules);
-    return scheduleKeyOf(idx, settings.schedules);
+    var resolved = currentResolvedSchedules();
+    var idx = scheduleActiveIndex(now.getHours() * 60 + now.getMinutes(), resolved);
+    return scheduleKeyOf(idx, resolved);
   }
   function scheduleCheck() {
     if (!settings.scheduleEnabled) return;
     ensureSchedules();
     var now = new Date();
-    var idx = scheduleActiveIndex(now.getHours() * 60 + now.getMinutes(), settings.schedules);
-    var key = scheduleKeyOf(idx, settings.schedules);
+    var resolved = currentResolvedSchedules();
+    var idx = scheduleActiveIndex(now.getHours() * 60 + now.getMinutes(), resolved);
+    var key = scheduleKeyOf(idx, resolved);
     if (scheduleManualOverride) {
       if (key === scheduleOverrideKey) return; // 次の境界までは手動優先
       scheduleManualOverride = false; // 境界を越えたのでスケジュールに戻る
@@ -1206,17 +1363,25 @@
     }
     if (idx < 0) { scheduleAppliedKey = null; return; } // 該当なしは現状継続
     if (key === scheduleAppliedKey) return;
-    scheduleAppliedKey = key;
-    loadSource(settings.schedules[idx].url, { schedule: true });
+    var target = resolved[idx];
+    if (!extractVideoId(target.url) && !extractPlaylistId(target.url)) return;
+    // プリセット参照なら保存済み設定も適用（プリセット再生と同じ扱い）
+    var preset = findPresetById(target.presetId);
+    if (preset && preset.snapshot) {
+      applySnapshot(preset.snapshot);
+      saveSettings(); syncPanel(); applySettings();
+    }
+    if (loadSource(target.url, { schedule: true })) scheduleAppliedKey = key;
   }
   function renderSchedules() {
     ensureSchedules();
+    ensurePresets();
     var list = document.getElementById("schedule-list");
     if (!list) return;
     list.innerHTML = "";
     settings.schedules.forEach(function (sc, idx) {
       var row = document.createElement("div");
-      row.className = "row";
+      row.className = "sched-row";
       function timeInput(val, field) {
         var inp = document.createElement("input");
         inp.type = "time";
@@ -1237,12 +1402,49 @@
       sep.textContent = "〜";
       var urlInput = document.createElement("input");
       urlInput.type = "text";
+      urlInput.className = "sched-url";
       urlInput.placeholder = "URL / 動画ID / 再生リスト";
-      urlInput.value = sc.url || "";
+      // プリセット参照中は参照先の現在URLを表示（追従が見える）
+      urlInput.value = resolveScheduleUrl(sc, settings.presets);
+      var presetSel = document.createElement("select");
+      presetSel.className = "sched-preset";
+      presetSel.title = "プリセットを選ぶ";
+      var directOpt = document.createElement("option");
+      directOpt.value = "";
+      directOpt.textContent = "URL直接入力";
+      presetSel.appendChild(directOpt);
+      settings.presets.forEach(function (pr, pi) {
+        var opt = document.createElement("option");
+        opt.value = pr.id;
+        opt.textContent = pr.name || ("プリセット" + (pi + 1));
+        presetSel.appendChild(opt);
+      });
+      // 参照先が消えていたら直接入力表示に戻す（URLは保存済みのものを使う）
+      presetSel.value = findPresetById(sc.presetId) ? sc.presetId : "";
+      presetSel.addEventListener("change", function (e) {
+        ensureSchedules();
+        if (!settings.schedules[idx]) return;
+        var id = e.target.value || null;
+        settings.schedules[idx].presetId = id;
+        var preset = findPresetById(id);
+        if (preset) {
+          // フォールバック用に現在のURLも行へ保存しておく
+          settings.schedules[idx].url = String(preset.url || "").trim();
+          urlInput.value = settings.schedules[idx].url;
+        }
+        saveSettings();
+        scheduleAppliedKey = null;
+        scheduleCheck();
+      });
       urlInput.addEventListener("input", function (e) {
         ensureSchedules();
         if (!settings.schedules[idx]) return;
         settings.schedules[idx].url = e.target.value.trim();
+        // URLを直接書き換えたらプリセット参照は解除する
+        if (settings.schedules[idx].presetId) {
+          settings.schedules[idx].presetId = null;
+          presetSel.value = "";
+        }
         saveSettings();
         scheduleAppliedKey = null;
         scheduleCheck();
@@ -1263,8 +1465,10 @@
       row.appendChild(timeInput(sc.start, "start"));
       row.appendChild(sep);
       row.appendChild(timeInput(sc.end, "end"));
-      row.appendChild(urlInput);
       row.appendChild(delBtn);
+      row.appendChild(presetSel);
+      row.appendChild(urlInput);
+      row.appendChild(makePasteButton(urlInput));
       list.appendChild(row);
     });
     var addBtn = document.getElementById("add-schedule");
@@ -1278,7 +1482,7 @@
   document.getElementById("add-schedule").addEventListener("click", function () {
     ensureSchedules();
     if (settings.schedules.length >= SCHEDULE_MAX) return;
-    settings.schedules.push({ start: "22:00", end: "06:00", url: "" });
+    settings.schedules.push({ start: "22:00", end: "06:00", url: "", presetId: null });
     saveSettings();
     renderSchedules();
   });
