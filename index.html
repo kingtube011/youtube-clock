@@ -54,7 +54,7 @@
   #date { font-size: 5vw; font-weight: 300; margin-top: 2vh; opacity: 0.9; }
   #weather { font-size: 3.5vw; font-weight: 400; margin-top: 1.2vh; opacity: 0.95; display: none; }
   /* 広告中（推定検知）: 時計のみ表示 */
-  body.ad-mode #player-wrap, body.ad-mode #bg-image, body.ad-mode #record {
+  body.ad-mode #player-wrap, body.ad-mode #bg-image {
     opacity: 0 !important; visibility: hidden !important;
   }
   body.ad-mode #overlay { background: #000 !important; }
@@ -84,34 +84,6 @@
     -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
   }
   #buttons button:active { background: rgba(255,255,255,0.25); }
-  /* レコード（左半分・回転） */
-  #record {
-    position: fixed; left: 0; top: 50%;
-    width: 150vh; height: 150vh; width: 150dvh; height: 150dvh;
-    transform: translate(-50%, -50%);
-    z-index: 5; pointer-events: none; display: none;
-  }
-  #record .disc {
-    position: absolute; inset: 0;
-    background: url("record.png") center / contain no-repeat;
-    animation: record-spin 6s linear infinite;
-  }
-  #record .thumb {
-    position: absolute; left: 50%; top: 50%;
-    width: 34%; height: 34%;
-    transform: translate(-50%, -50%);
-    border-radius: 50%; overflow: hidden;
-    animation: record-spin 6s linear infinite;
-  }
-  #record .thumb img {
-    width: 100%; height: 100%; object-fit: cover; display: block;
-  }
-  @keyframes record-spin { to { transform: rotate(360deg); } }
-  #record .thumb { animation-name: record-spin-thumb; }
-  @keyframes record-spin-thumb {
-    from { transform: translate(-50%, -50%) rotate(0deg); }
-    to { transform: translate(-50%, -50%) rotate(360deg); }
-  }
   /* 設定パネル: 下部シート（上部は素通しで時計プレビューが見える） */
   #settings-panel {
     position: fixed; inset: 0; z-index: 20; display: none;
@@ -167,10 +139,23 @@
     background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.75);
     font-size: 14px; cursor: pointer;
   }
+  .group-head {
+    margin-top: 18px; padding: 6px 0 2px;
+    font-size: 13px; font-weight: 700; letter-spacing: 0.08em;
+    color: rgba(255,255,255,0.55);
+  }
+  .group-head:first-of-type { margin-top: 8px; }
+  #add-schedule {
+    width: 100%; padding: 11px; border-radius: 12px; border: 0; margin-top: 10px;
+    background: rgba(255,255,255,0.16); color: #fff; font-size: 15px; cursor: pointer;
+  }
+  #add-schedule:disabled { opacity: 0.4; cursor: default; }
+  .sched-time { width: 104px; flex: none !important; color-scheme: dark; }
+  .sched-sep { flex: none; opacity: 0.6; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,0.12); }
   .row label { flex: 1; }
   .row input[type=range] { flex: 1.2; accent-color: #fff; }
-  .row select, .row input[type=text], .row input[type=color] {
+  .row select, .row input[type=text], .row input[type=color], .row input[type=time] {
     background: rgba(255,255,255,0.12); color: #fff; border: 0;
     border-radius: 8px; padding: 7px 9px; font-size: 15px;
   }
@@ -213,7 +198,6 @@
 <div id="player-wrap"><div id="player"></div></div>
 <div id="bg-image" style="position:fixed;inset:0;background-size:cover;background-position:center;display:none"></div>
 <div id="overlay"></div>
-<div id="record"><div class="disc"></div><div class="thumb"><img id="record-thumb" alt=""></div></div>
 <div id="clock-box">
   <div id="time">--:--</div>
   <div id="date"></div>
@@ -222,10 +206,18 @@
 <div id="settings-panel">
   <div id="settings-card">
     <div id="settings-head"><h2>設定</h2><button id="preview-hold" type="button">長押しで全体表示</button></div>
+    <div class="group-head">動画・プリセット</div>
     <div class="row"><label>動画URL / ID</label><input type="text" id="set-video" placeholder="URLまたは動画ID"></div>
     <div class="row"><label>このURLの保存先</label><select id="url-preset-target"></select><button class="preset-save" id="url-preset-save" title="URLと現在の設定を保存">💾</button></div>
     <div id="preset-list"></div>
     <button id="add-preset" type="button">＋ プリセットを追加</button>
+    <div class="row"><label>動画をループ再生</label><input type="checkbox" id="set-loop"></div>
+    <div class="group-head">スケジュール再生</div>
+    <div class="row"><label>スケジュール再生を使う</label><input type="checkbox" id="set-schedule"></div>
+    <div id="schedule-list"></div>
+    <button id="add-schedule" type="button">＋ スケジュールを追加</button>
+    <div class="note">指定した時間帯にその動画／ライブへ自動で切り替えます。該当なしの時間帯は今の再生を続けます。手動でプリセット等を再生した場合は、次の時間帯の切り替わりまで手動再生を優先します。</div>
+    <div class="group-head">時計の見た目</div>
     <div class="row"><label>文字サイズ</label><input type="range" id="set-size" min="50" max="150" step="5"><span class="val" id="val-size"></span></div>
     <div class="row"><label>文字の太さ</label>
       <select id="set-weight">
@@ -239,24 +231,10 @@
         <option value="300">やや細い</option><option value="400">標準</option>
         <option value="600">太い</option><option value="800">極太</option>
       </select></div>
+    <div class="row"><label>日付の大きさ（時計比）</label><input type="range" id="set-dateratio" min="30" max="200" step="10"><span class="val" id="val-dateratio"></span></div>
     <div class="row"><label>文字色</label><input type="color" id="set-color"></div>
-    <div class="row"><label>文字の横間隔</label><input type="range" id="set-letterspacing" min="-2" max="20" step="1"><span class="val" id="val-letterspacing"></span></div>
     <div class="row"><label>文字の不透明度</label><input type="range" id="set-opacity" min="30" max="100" step="5"><span class="val" id="val-opacity"></span></div>
-    <div class="row"><label>背景の暗さ</label><input type="range" id="set-dim" min="0" max="80" step="5"><span class="val" id="val-dim"></span></div>
-    <div class="row"><label>表示位置（縦）</label><input type="range" id="set-posy" min="-35" max="35" step="1"><span class="val" id="val-posy"></span></div>
-    <div class="row"><label>表示位置（横）</label><input type="range" id="set-posx" min="-35" max="35" step="1"><span class="val" id="val-posx"></span></div>
-    <div class="row"><label>時計と日付の並び</label>
-      <select id="set-layout">
-        <option value="time-date">時計→日付（縦）</option>
-        <option value="date-time">日付→時計（縦）</option>
-        <option value="row">横並び</option>
-      </select></div>
-    <div class="row"><label>寄せ</label>
-      <select id="set-align">
-        <option value="left">左寄せ</option>
-        <option value="center">中央</option>
-        <option value="right">右寄せ</option>
-      </select></div>
+    <div class="row"><label>文字の横間隔</label><input type="range" id="set-letterspacing" min="-2" max="20" step="1"><span class="val" id="val-letterspacing"></span></div>
     <div class="row"><label>フォント</label>
       <select id="set-font">
         <option value="system">システム（標準）</option>
@@ -284,23 +262,36 @@
         <option value="trebuchet">Trebuchet MS</option>
         <option value="arial">Arial</option>
       </select></div>
-    <div class="row"><label>日付を表示</label><input type="checkbox" id="set-date"></div>
-    <div class="row"><label>中野区の天気を表示</label><input type="checkbox" id="set-weather"></div>
-    <div class="row"><label>音量</label><input type="range" id="set-volume" min="0" max="100" step="5"><span class="val" id="val-volume"></span></div>
+    <div class="row"><label>影を付ける</label><input type="checkbox" id="set-shadow"></div>
     <div class="row"><label>秒を表示</label><input type="checkbox" id="set-seconds"></div>
     <div class="row"><label>12時間表示</label><input type="checkbox" id="set-12h"></div>
     <div class="row"><label>先頭の0を表示</label><input type="checkbox" id="set-pad"></div>
-    <div class="row"><label>影を付ける</label><input type="checkbox" id="set-shadow"></div>
-    <div class="row"><label>ボタンを自動で隠す</label><input type="checkbox" id="set-autohide"></div>
-    <div class="row"><label>動画をループ再生</label><input type="checkbox" id="set-loop"></div>
-    <div class="row"><label>レコード表示</label><input type="checkbox" id="set-record"></div>
-    <div class="row"><label>レコードの大きさ</label><input type="range" id="set-recordsize" min="50" max="250" step="5"><span class="val" id="val-recordsize"></span></div>
-    <div class="row"><label>レコード位置（左右）</label><input type="range" id="set-recordx" min="-30" max="60" step="1"><span class="val" id="val-recordx"></span></div>
-    <div class="row"><label>レコード位置（上下）</label><input type="range" id="set-recordy" min="-40" max="40" step="1"><span class="val" id="val-recordy"></span></div>
-    <div class="row"><label>背景画像</label><input type="file" id="set-bgimage" accept="image/*" style="flex:1.2;min-width:0;color:#fff"><button class="preset-save" id="clear-bgimage" title="背景画像を消す">✕</button></div>
-    <div class="row"><label>背景のぼかし</label><input type="range" id="set-blur" min="0" max="30" step="1"><span class="val" id="val-blur"></span></div>
-    <div class="row"><label>日付の大きさ（時計比）</label><input type="range" id="set-dateratio" min="30" max="200" step="10"><span class="val" id="val-dateratio"></span></div>
+    <div class="row"><label>日付を表示</label><input type="checkbox" id="set-date"></div>
+    <div class="group-head">位置・レイアウト</div>
+    <div class="row"><label>表示位置（縦）</label><input type="range" id="set-posy" min="-35" max="35" step="1"><span class="val" id="val-posy"></span></div>
+    <div class="row"><label>表示位置（横）</label><input type="range" id="set-posx" min="-35" max="35" step="1"><span class="val" id="val-posx"></span></div>
+    <div class="row"><label>時計と日付の並び</label>
+      <select id="set-layout">
+        <option value="time-date">時計→日付（縦）</option>
+        <option value="date-time">日付→時計（縦）</option>
+        <option value="row">横並び</option>
+      </select></div>
+    <div class="row"><label>寄せ</label>
+      <select id="set-align">
+        <option value="left">左寄せ</option>
+        <option value="center">中央</option>
+        <option value="right">右寄せ</option>
+      </select></div>
     <div class="row"><label>行間（時計と日付）</label><input type="range" id="set-gap" min="-5" max="15" step="1"><span class="val" id="val-gap"></span></div>
+    <div class="group-head">背景</div>
+    <div class="row"><label>背景の暗さ</label><input type="range" id="set-dim" min="0" max="80" step="5"><span class="val" id="val-dim"></span></div>
+    <div class="row"><label>背景のぼかし</label><input type="range" id="set-blur" min="0" max="30" step="1"><span class="val" id="val-blur"></span></div>
+    <div class="row"><label>背景画像</label><input type="file" id="set-bgimage" accept="image/*" style="flex:1.2;min-width:0;color:#fff"><button class="preset-save" id="clear-bgimage" title="背景画像を消す">✕</button></div>
+    <div class="group-head">その他</div>
+    <div class="row"><label>中野区の天気を表示</label><input type="checkbox" id="set-weather"></div>
+    <div class="row"><label>音量</label><input type="range" id="set-volume" min="0" max="100" step="5"><span class="val" id="val-volume"></span></div>
+    <div class="note">音量はPC等ではこのスライダーで調整できます。iPhone（iOS）では仕様上、ページ側から音量を変更できないため、本体の音量ボタンで調整してください。</div>
+    <div class="row"><label>ボタンを自動で隠す</label><input type="checkbox" id="set-autohide"></div>
     <div id="settings-actions">
       <button id="reset-settings">リセット</button>
       <button id="close-settings">閉じる</button>
@@ -346,10 +337,49 @@
     if (/^(PL|UU|OL|RD|LL)[A-Za-z0-9_-]{10,}$/.test(input)) return input;
     return null;
   }
-  function loadSource(input) {
+  /*SCHEDULE-START*/
+  // スケジュール判定（純関数）。nowMin: 0-1439、schedules: [{start,end,url}]
+  // 戻り値: 該当行のindex（無ければ-1）。日跨ぎ対応、開始=終了は終日扱い
+  function parseHHMM(str) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(str || ""));
+    if (!m) return null;
+    var h = Number(m[1]), mi = Number(m[2]);
+    if (h > 23 || mi > 59) return null;
+    return h * 60 + mi;
+  }
+  function scheduleActiveIndex(nowMin, schedules) {
+    if (!Array.isArray(schedules)) return -1;
+    for (var i = 0; i < schedules.length; i++) {
+      var sc = schedules[i];
+      if (!sc || !String(sc.url || "").trim()) continue;
+      var st = parseHHMM(sc.start), en = parseHHMM(sc.end);
+      if (st === null || en === null) continue;
+      if (st === en) return i;
+      if (st < en) { if (nowMin >= st && nowMin < en) return i; }
+      else { if (nowMin >= st || nowMin < en) return i; } // 日跨ぎ
+    }
+    return -1;
+  }
+  function scheduleKeyOf(idx, schedules) {
+    if (idx < 0 || !schedules || !schedules[idx]) return null;
+    var sc = schedules[idx];
+    return idx + "|" + sc.start + "|" + sc.end + "|" + String(sc.url || "").trim();
+  }
+  /*SCHEDULE-END*/
+  // スケジュール再生の状態（手動再生を次の境界まで優先する）
+  var scheduleManualOverride = false;
+  var scheduleOverrideKey = null;
+  var scheduleAppliedKey = null;
+  function loadSource(input, opts) {
     var listId = extractPlaylistId(input);
     var vid = extractVideoId(input);
     if (!listId && !vid) return false;
+    if (!(opts && opts.schedule)) {
+      // 手動再生: 次のスケジュール境界までは自動切替しない
+      scheduleManualOverride = true;
+      scheduleOverrideKey = currentScheduleKey();
+      scheduleAppliedKey = null;
+    }
     if (listId) {
       // 切替の最初にミュートし、本編確認まで解除しない（fail-closed）
       beginContentWait(null, listId);
@@ -362,7 +392,6 @@
     } else {
       videoId = vid;
       beginContentWait(vid, null);
-      updateRecordThumb(vid);
       try { localStorage.setItem(STORAGE_KEY, vid); } catch (e) {}
       if (player && typeof player.loadVideoById === "function") {
         player.loadVideoById({ videoId: vid });
@@ -413,7 +442,18 @@
     if (!player || typeof player.unMute !== "function") return;
     try {
       player.unMute();
-      if (typeof settings !== "undefined" && settings) player.setVolume(settings.volume);
+    } catch (e) {}
+    applyVolume();
+  }
+  // 音量適用の唯一の経路（iOSでは仕様上JSから音量変更できず無効。
+  // PC等ではミュート解除時・スライダー操作時・プリセット適用時に効く）
+  function applyVolume() {
+    if (!player || typeof player.setVolume !== "function") return;
+    if (muted || !contentConfirmed || adMode) return;
+    try {
+      if (typeof settings !== "undefined" && settings) {
+        player.setVolume(Math.max(0, Math.min(100, Number(settings.volume) || 0)));
+      }
     } catch (e) {}
   }
   // 表示（時計のみ/通常）の切替。解除側でも maybeUnmute の条件を満たす時だけ音が出る
@@ -521,12 +561,6 @@
       scheduleAdCheck(250);
     }
   }
-  function updateRecordThumb(id) {
-    if (!id) return;
-    document.getElementById("record-thumb").src =
-      "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
-  }
-  updateRecordThumb(videoId);
   var player = null;
   var muted = true;
 
@@ -558,6 +592,12 @@
           try { if (typeof settings !== "undefined" && settings) e.target.setVolume(settings.volume); } catch (err) {}
           try { e.target.unloadModule("captions"); } catch (err) {}
           try { e.target.unloadModule("cc"); } catch (err) {}
+          if (typeof settings !== "undefined" && settings && settings.scheduleEnabled &&
+              typeof scheduleCheck === "function") {
+            scheduleAppliedKey = null;
+            scheduleCheck(); // 起動時点で該当時間帯ならそちらを再生
+            if (scheduleAppliedKey) { scheduleAdCheck(0); return; }
+          }
           if (window.__initialPlaylist) {
             e.target.loadPlaylist({ list: window.__initialPlaylist, listType: "playlist", index: 0, startSeconds: 0 });
             e.target.mute();
@@ -658,7 +698,8 @@
     dim: 35, posY: 0, posX: 0, showDate: true, showSeconds: true,
     hour12: false, padHour: true, shadow: true, autoHide: true,
     loop: true, blur: 2, dateRatio: 100, gap: 2, dateWeight: "800",
-    letterSpacing: 2, record: false, recordSize: 150, recordX: 0, recordY: 0,
+    letterSpacing: 2,
+    scheduleEnabled: false, schedules: [{ start: "22:00", end: "06:00", url: "" }],
     volume: 100, font: "system", layoutOrder: "time-date", align: "center",
     showWeather: true, presets: [
       { name: "夜チル", url: "https://www.youtube.com/live/92PvEVG0sKI", snapshot: null },
@@ -703,14 +744,33 @@
     }
     var mig = (hadSaved && saved.__migrations && typeof saved.__migrations === "object")
       ? cloneJson(saved.__migrations) : {};
-    if (hadSaved && !mig.recordOffV3) {
-      s.record = false;
-      for (var j = 0; j < s.presets.length; j++) {
-        var snap = s.presets[j].snapshot;
-        if (snap && typeof snap === "object") snap.record = false;
+    // レコード機能は削除済み: 残っている record 系キーを取り除く
+    delete s.record; delete s.recordSize; delete s.recordX; delete s.recordY;
+    for (var j = 0; j < s.presets.length; j++) {
+      var snap = s.presets[j].snapshot;
+      if (snap && typeof snap === "object") {
+        delete snap.record; delete snap.recordSize;
+        delete snap.recordX; delete snap.recordY;
       }
     }
-    mig.recordOffV3 = true;
+    // スケジュール正規化（上限10行、形式不正は空行に）
+    var rawSched = (hadSaved && Array.isArray(saved.schedules))
+      ? saved.schedules : cloneJson(defs.schedules || []);
+    s.schedules = [];
+    for (var si = 0; si < Math.min(10, rawSched.length); si++) {
+      var sc = rawSched[si];
+      if (sc && typeof sc === "object") {
+        s.schedules.push({
+          start: /^([01]\d|2[0-3]):[0-5]\d$/.test(sc.start || "") ? sc.start : "22:00",
+          end: /^([01]\d|2[0-3]):[0-5]\d$/.test(sc.end || "") ? sc.end : "06:00",
+          url: String(sc.url || "")
+        });
+      } else {
+        s.schedules.push({ start: "22:00", end: "06:00", url: "" });
+      }
+    }
+    if (s.schedules.length === 0) s.schedules.push({ start: "22:00", end: "06:00", url: "" });
+    s.scheduleEnabled = !!(hadSaved && saved.scheduleEnabled);
     mig.presetDynamic = true;
     s.__migrations = mig;
     s.__version = 3;
@@ -791,14 +851,6 @@
     clockBox.style.textShadow = settings.shadow ? "0 2px 24px rgba(0,0,0,0.45)" : "none";
     overlay.style.background = "rgba(0,0,0," + (settings.dim / 100) + ")";
     dateEl.style.display = settings.showDate ? "" : "none";
-    var rec = document.getElementById("record");
-    rec.style.display = settings.record ? "block" : "none";
-    rec.style.width = settings.recordSize + "dvh";
-    rec.style.height = settings.recordSize + "dvh";
-    rec.style.transform = "translate(calc(-50% + " + settings.recordX + "vw), calc(-50% + " + settings.recordY + "vh))";
-    document.getElementById("val-recordsize").textContent = settings.recordSize + "%";
-    document.getElementById("val-recordx").textContent = settings.recordX;
-    document.getElementById("val-recordy").textContent = settings.recordY;
     document.getElementById("val-size").textContent = settings.size + "%";
     document.getElementById("val-opacity").textContent = settings.opacity + "%";
     document.getElementById("val-dim").textContent = settings.dim + "%";
@@ -821,7 +873,11 @@
   function makeSnapshot() {
     var snap = {};
     for (var k in settings) {
-      if (k !== "presets" && k !== "__version" && k !== "__migrations") snap[k] = settings[k];
+      if (k !== "presets" && k !== "__version" && k !== "__migrations" &&
+          k !== "schedules" && k !== "scheduleEnabled" &&
+          k !== "record" && k !== "recordSize" && k !== "recordX" && k !== "recordY") {
+        snap[k] = settings[k];
+      }
     }
     return cloneJson(snap);
   }
@@ -829,15 +885,19 @@
     if (!snap || typeof snap !== "object") return;
     var merged = cloneJson(defaults);
     for (var k in snap) {
-      if (k !== "presets" && k !== "__version" && k !== "__migrations") merged[k] = snap[k];
+      if (k !== "presets" && k !== "__version" && k !== "__migrations" &&
+          k !== "schedules" && k !== "scheduleEnabled" &&
+          k !== "record" && k !== "recordSize" && k !== "recordX" && k !== "recordY") {
+        merged[k] = snap[k];
+      }
     }
     merged.presets = settings.presets;
+    merged.schedules = settings.schedules;
+    merged.scheduleEnabled = settings.scheduleEnabled;
     merged.__migrations = settings.__migrations;
     merged.__version = SETTINGS_VERSION;
     settings = merged;
-    if (player && !muted && contentConfirmed) {
-      try { player.setVolume(settings.volume); } catch (e) {}
-    }
+    applyVolume();
   }
   // URLのあるプリセットでスナップショット未保存のものだけ、現在の設定で補う
   (function () {
@@ -873,16 +933,14 @@
     document.getElementById("set-gap").value = settings.gap;
     document.getElementById("set-dateweight").value = settings.dateWeight;
     document.getElementById("set-letterspacing").value = settings.letterSpacing;
-    document.getElementById("set-record").checked = settings.record;
-    document.getElementById("set-recordsize").value = settings.recordSize;
-    document.getElementById("set-recordx").value = settings.recordX;
-    document.getElementById("set-recordy").value = settings.recordY;
     document.getElementById("set-posx").value = settings.posX || 0;
     document.getElementById("set-layout").value = settings.layoutOrder || "time-date";
     document.getElementById("set-align").value = settings.align || "center";
     document.getElementById("set-font").value = FONT_STACKS[settings.font] ? settings.font : "system";
     document.getElementById("set-weather").checked = !!settings.showWeather;
     document.getElementById("set-volume").value = settings.volume;
+    document.getElementById("set-schedule").checked = !!settings.scheduleEnabled;
+    renderSchedules();
     syncTargetOptions();
   }
   function syncTargetOptions() {
@@ -950,10 +1008,6 @@
   bind("set-gap", "gap", function (el) { return Number(el.value); });
   bind("set-dateweight", "dateWeight", function (el) { return el.value; });
   bind("set-letterspacing", "letterSpacing", function (el) { return Number(el.value); });
-  bind("set-record", "record", function (el) { return el.checked; });
-  bind("set-recordsize", "recordSize", function (el) { return Number(el.value); });
-  bind("set-recordx", "recordX", function (el) { return Number(el.value); });
-  bind("set-recordy", "recordY", function (el) { return Number(el.value); });
   bind("set-posx", "posX", function (el) { return Number(el.value); });
   bind("set-layout", "layoutOrder", function (el) { return el.value; });
   bind("set-align", "align", function (el) { return el.value; });
@@ -961,9 +1015,7 @@
   document.getElementById("set-volume").addEventListener("input", function (e) {
     settings.volume = Number(e.target.value);
     saveSettings(); applySettings();
-    if (player && !muted && contentConfirmed) {
-      try { player.setVolume(settings.volume); } catch (err) {}
-    }
+    applyVolume(); // ミュート中は保存のみ、解除時に maybeUnmute 経由で適用
   });
   document.getElementById("set-weather").addEventListener("input", function (e) {
     settings.showWeather = e.target.checked;
@@ -1125,6 +1177,123 @@
     setTimeout(function () { btn.textContent = "💾"; }, 1200);
   });
 
+  // スケジュール再生（時間帯ごとに流す動画/ライブを指定、上限10行）
+  var SCHEDULE_MAX = 10;
+  function ensureSchedules() {
+    if (!Array.isArray(settings.schedules) || settings.schedules.length === 0) {
+      settings.schedules = [{ start: "22:00", end: "06:00", url: "" }];
+    }
+    if (settings.schedules.length > SCHEDULE_MAX) {
+      settings.schedules = settings.schedules.slice(0, SCHEDULE_MAX);
+    }
+  }
+  function currentScheduleKey() {
+    if (typeof settings === "undefined" || !settings || !settings.scheduleEnabled) return null;
+    var now = new Date();
+    var idx = scheduleActiveIndex(now.getHours() * 60 + now.getMinutes(), settings.schedules);
+    return scheduleKeyOf(idx, settings.schedules);
+  }
+  function scheduleCheck() {
+    if (!settings.scheduleEnabled) return;
+    ensureSchedules();
+    var now = new Date();
+    var idx = scheduleActiveIndex(now.getHours() * 60 + now.getMinutes(), settings.schedules);
+    var key = scheduleKeyOf(idx, settings.schedules);
+    if (scheduleManualOverride) {
+      if (key === scheduleOverrideKey) return; // 次の境界までは手動優先
+      scheduleManualOverride = false; // 境界を越えたのでスケジュールに戻る
+      scheduleOverrideKey = null;
+    }
+    if (idx < 0) { scheduleAppliedKey = null; return; } // 該当なしは現状継続
+    if (key === scheduleAppliedKey) return;
+    scheduleAppliedKey = key;
+    loadSource(settings.schedules[idx].url, { schedule: true });
+  }
+  function renderSchedules() {
+    ensureSchedules();
+    var list = document.getElementById("schedule-list");
+    if (!list) return;
+    list.innerHTML = "";
+    settings.schedules.forEach(function (sc, idx) {
+      var row = document.createElement("div");
+      row.className = "row";
+      function timeInput(val, field) {
+        var inp = document.createElement("input");
+        inp.type = "time";
+        inp.className = "sched-time";
+        inp.value = val || "";
+        inp.addEventListener("input", function (e) {
+          ensureSchedules();
+          if (!settings.schedules[idx]) return;
+          settings.schedules[idx][field] = e.target.value;
+          saveSettings();
+          scheduleAppliedKey = null;
+          scheduleCheck();
+        });
+        return inp;
+      }
+      var sep = document.createElement("span");
+      sep.className = "sched-sep";
+      sep.textContent = "〜";
+      var urlInput = document.createElement("input");
+      urlInput.type = "text";
+      urlInput.placeholder = "URL / 動画ID / 再生リスト";
+      urlInput.value = sc.url || "";
+      urlInput.addEventListener("input", function (e) {
+        ensureSchedules();
+        if (!settings.schedules[idx]) return;
+        settings.schedules[idx].url = e.target.value.trim();
+        saveSettings();
+        scheduleAppliedKey = null;
+        scheduleCheck();
+      });
+      var delBtn = document.createElement("button");
+      delBtn.className = "preset-del";
+      delBtn.title = "このスケジュールを削除";
+      delBtn.textContent = "✕";
+      delBtn.addEventListener("click", function () {
+        ensureSchedules();
+        if (settings.schedules.length <= 1) return;
+        settings.schedules.splice(idx, 1);
+        saveSettings();
+        scheduleAppliedKey = null;
+        renderSchedules();
+        scheduleCheck();
+      });
+      row.appendChild(timeInput(sc.start, "start"));
+      row.appendChild(sep);
+      row.appendChild(timeInput(sc.end, "end"));
+      row.appendChild(urlInput);
+      row.appendChild(delBtn);
+      list.appendChild(row);
+    });
+    var addBtn = document.getElementById("add-schedule");
+    if (addBtn) {
+      addBtn.disabled = settings.schedules.length >= SCHEDULE_MAX;
+      addBtn.textContent = settings.schedules.length >= SCHEDULE_MAX
+        ? "スケジュールは上限（" + SCHEDULE_MAX + "行）です"
+        : "＋ スケジュールを追加";
+    }
+  }
+  document.getElementById("add-schedule").addEventListener("click", function () {
+    ensureSchedules();
+    if (settings.schedules.length >= SCHEDULE_MAX) return;
+    settings.schedules.push({ start: "22:00", end: "06:00", url: "" });
+    saveSettings();
+    renderSchedules();
+  });
+  document.getElementById("set-schedule").addEventListener("input", function (e) {
+    settings.scheduleEnabled = e.target.checked;
+    saveSettings();
+    scheduleManualOverride = false;
+    scheduleOverrideKey = null;
+    scheduleAppliedKey = null;
+    scheduleCheck();
+  });
+  renderSchedules();
+  scheduleCheck();
+  setInterval(scheduleCheck, 20000); // 境界の取りこぼし防止に20秒間隔
+
   // ボタン自動非表示（画面タップで再表示）
   var hideTimer = null;
   function scheduleAutoHide() {
@@ -1201,10 +1370,10 @@
   });
   // 動画・プリセット再生時は背景画像を解除
   var _loadSource = loadSource;
-  loadSource = function (input) {
+  loadSource = function (input, opts) {
     try { localStorage.removeItem(BG_KEY); } catch (e) {}
     showBgImage(null);
-    return _loadSource(input);
+    return _loadSource(input, opts);
   };
 
   // スライダーに － ＋ ボタンを付ける
@@ -1309,9 +1478,7 @@
     if (!payload || payload.app !== "youtube-clock" || !payload.settings || typeof payload.settings !== "object") {
       alert("設定コードの形式が違います"); return;
     }
-    var importedRecord = payload.settings.record;
     settings = migrateSettings(payload.settings, defaults);
-    if (importedRecord !== undefined) settings.record = importedRecord;
     saveSettings(); syncPanel(); applySettings();
     if (payload.video) {
       var v = String(payload.video);
