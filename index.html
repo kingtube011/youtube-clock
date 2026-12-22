@@ -1722,7 +1722,7 @@
     return "apply";
   }
   /*SYNC-END*/
-  // 遠隔同期（GitHub方式）: 同じ場所の sync.json を起動時＋30秒ごとに確認し、
+  // 遠隔同期（GitHub方式）: 同じ場所の sync.json を起動時＋5秒ごとに確認し、
   // 新しい updatedAt の url へ切り替える。読めない/不正なら何もしない
   var SYNC_APPLIED_KEY = "youtube-clock-sync-applied-at";
   var syncHasQueryV = !!extractVideoId(new URLSearchParams(location.search).get("v"));
@@ -1760,7 +1760,7 @@
       .catch(function () { /* sync.json が無い/読めない場合は既存動作維持 */ });
   }
   syncCheck();
-  setInterval(syncCheck, 30000);
+  setInterval(syncCheck, 5000);
 
   // 設定コードのコピー／復元
   document.getElementById("copy-settings-code").addEventListener("click", function (e) {
