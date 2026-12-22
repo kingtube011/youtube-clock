@@ -328,7 +328,7 @@
   </div>
 </div>
 <div id="buttons">
-  <button id="mute-btn" aria-label="音声切り替え">🔇</button>
+  <button id="mute-btn" aria-label="音声切り替え">🔊</button>
   <button id="settings-btn" aria-label="設定">⚙️</button>
 </div>
 
@@ -670,7 +670,9 @@
     return true;
   }
   var player = null;
-  var muted = true;
+  // ユーザーの音声ON希望はデフォルトON。起動直後・広告中はforceMuteで無音にし、
+  // 本編確定後にmaybeUnmuteで自動解除する（初回起動でミュートのまま残らない）
+  var muted = false;
 
   // YouTube IFrame Player API 読み込み
   var tag = document.createElement("script");
@@ -771,6 +773,16 @@
       forceMute(); muted = true;
       muteBtn.textContent = "🔇";
     }
+  });
+  // iOSの自動再生制約で初回unMuteが効かなかった場合の救済:
+  // 画面のどこかをタップしたら（ユーザージェスチャとして）解除を再試行する。
+  // 音声OFF希望（muted=true）のときは何もしない
+  document.addEventListener("pointerdown", function () {
+    if (muted || !contentConfirmed || adMode) return;
+    if (player && typeof player.playVideo === "function") {
+      try { player.playVideo(); } catch (e) {}
+    }
+    maybeUnmute();
   });
 
   // 時計設定
