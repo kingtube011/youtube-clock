@@ -477,6 +477,12 @@
   var adMode = true;              // 未確定の間は時計のみ表示から開始
   var adCheckTimer = null;
   var playerError = false;
+  // 復旧用: 未確定が続いている開始時刻と、最後に再読み込みした時刻。
+  // 長尺ライブで duration の報告値が変わると knownDurations と食い違い続け、
+  // 黒画面のまま戻れなくなるため、時間経過で確定・再読み込みへ倒す。
+  var unconfirmedSince = Date.now();
+  var lastRecoveryAt = 0;
+  var lastResumeAttemptAt = 0;
   document.body.classList.add("ad-mode");
 
   // 無条件ミュート（ユーザーの音声ON希望 muted=false でも本編未確定なら無音）
@@ -520,6 +526,7 @@
     contentConfirmed = false;
     confirmedContentId = null;
     playerError = false;
+    unconfirmedSince = Date.now();
     setAdMode(true);
     forceMute();
     scheduleAdCheck(0);
@@ -531,7 +538,8 @@
   }
   /*AD-EVAL-START*/
   // 本編かどうかの判定（純関数）。戻り値: "confirmed" | "ad" | "pending"
-  // s: {cur, dur, state, expectedId, playlistIds, playlistIndex, knownDuration, confirmedId}
+  // s: {cur, dur, state, expectedId, playlistIds, playlistIndex, knownDuration,
+  //     confirmedId, unconfirmedMs}
   function evaluateContent(s) {
     if (!s.cur) return "pending"; // 空IDは確定とみなさない
     var inPlaylist = !!(s.playlistIds && s.playlistIds.indexOf(s.cur) >= 0);
@@ -544,7 +552,14 @@
       return "pending";
     }
     // 広告中も本編IDが返る場合への追加条件: 既知の本編長と大きく違えば広告
-    if (s.knownDuration && s.dur > 0 &&
+    // ただし長尺ライブ（既知長12時間超）で現在長も1時間超なら、広告ではなく
+    // DVRウィンドウ等の duration 報告値変化とみなして不一致を許容する。
+    // また未確定が90秒以上続き、期待ID（または再生リスト内ID）が再生中なら、
+    // duration 不一致だけでは詰まらせず本編として確定させる（復旧経路）。
+    var longLive = s.knownDuration > 43200 && s.dur > 3600;
+    var durationGrace = s.unconfirmedMs >= 90000 && s.state === 1 &&
+      (s.dur === 0 || s.dur > 180);
+    if (!longLive && !durationGrace && s.knownDuration && s.dur > 0 &&
         Math.abs(s.dur - s.knownDuration) > Math.max(2, s.knownDuration * 0.03)) {
       return "ad";
     }
@@ -563,12 +578,13 @@
     var result = "pending";
     var cur = "";
     var dur = 0;
+    var state = -1;
     if (player && typeof player.getVideoData === "function") {
       try {
         var data = player.getVideoData() || {};
         cur = data.video_id || "";
         dur = (typeof player.getDuration === "function") ? (player.getDuration() || 0) : 0;
-        var state = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
+        state = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
         var playlistIds = null;
         var playlistIndex = -1;
         if (expectedPlaylistId) {
@@ -580,34 +596,70 @@
           expectedId: expectedContentId,
           playlistIds: playlistIds, playlistIndex: playlistIndex,
           knownDuration: cur ? knownDurations[cur] : null,
-          confirmedId: confirmedContentId
+          confirmedId: confirmedContentId,
+          unconfirmedMs: unconfirmedSince ? (Date.now() - unconfirmedSince) : 0
         });
       } catch (e) { result = "pending"; }
     }
     if (gen !== contentGeneration) return;
     if (result === "confirmed") {
       playerError = false;
+      unconfirmedSince = 0;
       var wasConfirmed = contentConfirmed && confirmedContentId === cur;
       contentConfirmed = true;
       confirmedContentId = cur;
       if (dur > 0) knownDurations[cur] = dur;
       setAdMode(false);
       maybeUnmute();
+      // 確定済みでも一時停止で止まっていたら再生再開を試みる（1分に1回まで）
+      if (state === 2 && player && typeof player.playVideo === "function" &&
+          Date.now() - lastResumeAttemptAt >= 60000) {
+        lastResumeAttemptAt = Date.now();
+        try { player.playVideo(); } catch (e) {}
+      }
       if (wasConfirmed && !muted && player && typeof player.isMuted === "function") {
         try { if (player.isMuted()) maybeUnmute(); } catch (e) {}
       }
       scheduleAdCheck(1000); // 確定後もミッドロール監視を1秒間隔で継続
     } else if (playerError) {
       contentConfirmed = false;
+      if (!unconfirmedSince) unconfirmedSince = Date.now();
       forceMute();
+      if (maybeRecoverSource()) return;
       scheduleAdCheck(1000);
     } else {
       // 広告・不確定: ミュート維持＋時計のみ。短い間隔で本編確定を待つ
       contentConfirmed = false;
+      if (!unconfirmedSince) unconfirmedSince = Date.now();
       setAdMode(true);
       forceMute();
+      if (maybeRecoverSource()) return;
       scheduleAdCheck(250);
     }
+  }
+  // 未確定が5分以上続いたら期待ソースを再読み込みして復旧を試みる。
+  // 一時停止/終了/空IDで止まっている場合もここで拾う。再読み込みは
+  // 5分に1回までとし、無限ループや広告中の頻繁な再読み込みを避ける。
+  function maybeRecoverSource() {
+    var now = Date.now();
+    if (!unconfirmedSince || now - unconfirmedSince < 300000) return false;
+    if (now - lastRecoveryAt < 300000) return false;
+    lastRecoveryAt = now;
+    var expId = expectedContentId;
+    var expListId = expectedPlaylistId;
+    beginContentWait(expId, expListId); // 未確定タイマーもここでリセット
+    if (!player) return true;
+    try {
+      if (expListId && typeof player.loadPlaylist === "function") {
+        player.loadPlaylist({ list: expListId, listType: "playlist", index: 0, startSeconds: 0 });
+      } else if (expId && typeof player.loadVideoById === "function") {
+        player.loadVideoById({ videoId: expId });
+      } else if (typeof player.playVideo === "function") {
+        player.playVideo();
+      }
+    } catch (e) {}
+    forceMute();
+    return true;
   }
   var player = null;
   var muted = true;
@@ -684,6 +736,7 @@
           playerError = true;
           contentConfirmed = false;
           confirmedContentId = null;
+          if (!unconfirmedSince) unconfirmedSince = Date.now();
           forceMute();
           adMode = false;
           document.body.classList.remove("ad-mode");
