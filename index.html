@@ -688,6 +688,7 @@
       },
       events: {
         onReady: function (e) {
+          window.__playerReady = true; // 遠隔同期の適用可否判定用
           e.target.mute();
           try { if (typeof settings !== "undefined" && settings) e.target.setVolume(settings.volume); } catch (err) {}
           try { e.target.unloadModule("captions"); } catch (err) {}
@@ -1698,6 +1699,68 @@
 
   // 広告監視は adCheck の自己スケジューリング（未確定250ms / 確定後1秒）
   scheduleAdCheck(0);
+
+  /*SYNC-START*/
+  // 遠隔同期の判定（純関数）。戻り値: "apply" | "record" | "defer" | "skip"
+  // sync: {url, updatedAt} / appliedAtMs: 適用済みupdatedAtのms（無ければ0）
+  // curVid/curList: 現在再生中の動画ID/再生リストID
+  function evaluateSync(sync, appliedAtMs, curVid, curList, hasQueryV, scheduleActive) {
+    if (hasQueryV) return "skip"; // ?v= 指定が最優先
+    if (!sync || typeof sync !== "object") return "skip";
+    var url = String(sync.url || "").trim();
+    if (!url) return "skip";
+    var vid = extractVideoId(url);
+    var listId = extractPlaylistId(url);
+    if (!vid && !listId) return "skip"; // 形式不正
+    var updatedMs = Date.parse(String(sync.updatedAt || ""));
+    if (!isFinite(updatedMs) || updatedMs <= 0) return "skip";
+    if (updatedMs <= (appliedAtMs || 0)) return "skip"; // 適用済み以前は上書きしない（手動維持）
+    if (scheduleActive) return "defer"; // スケジュール時間帯はそちら優先、終了後に適用
+    var same = listId ? (listId === curList)
+                      : (vid === curVid && !curList);
+    if (same) return "record"; // 同じURLなら切り替えず適用済み記録だけ
+    return "apply";
+  }
+  /*SYNC-END*/
+  // 遠隔同期（GitHub方式）: 同じ場所の sync.json を起動時＋30秒ごとに確認し、
+  // 新しい updatedAt の url へ切り替える。読めない/不正なら何もしない
+  var SYNC_APPLIED_KEY = "youtube-clock-sync-applied-at";
+  var syncHasQueryV = !!extractVideoId(new URLSearchParams(location.search).get("v"));
+  function syncAppliedAtMs() {
+    try {
+      var ms = Date.parse(localStorage.getItem(SYNC_APPLIED_KEY) || "");
+      return isFinite(ms) ? ms : 0;
+    } catch (e) { return 0; }
+  }
+  function syncCheck() {
+    if (syncHasQueryV) return;
+    if (typeof fetch !== "function") return;
+    fetch("sync.json?t=" + Date.now(), { cache: "no-store" })
+      .then(function (res) { return res && res.ok ? res.json() : null; })
+      .then(function (sync) {
+        if (!sync) return;
+        var decision = evaluateSync(sync, syncAppliedAtMs(), videoId,
+          expectedPlaylistId, syncHasQueryV, !!currentScheduleKey());
+        if (decision === "skip" || decision === "defer") return;
+        if (!window.__playerReady) {
+          // プレイヤー準備前は適用を保留して短い間隔で再確認
+          setTimeout(syncCheck, 2000);
+          return;
+        }
+        if (decision === "record") {
+          try { localStorage.setItem(SYNC_APPLIED_KEY, String(sync.updatedAt)); } catch (e) {}
+          return;
+        }
+        if (loadSource(String(sync.url).trim(), { sync: true })) {
+          try { localStorage.setItem(SYNC_APPLIED_KEY, String(sync.updatedAt)); } catch (e) {}
+          var inp = document.getElementById("set-video");
+          if (inp) inp.value = String(sync.url).trim();
+        }
+      })
+      .catch(function () { /* sync.json が無い/読めない場合は既存動作維持 */ });
+  }
+  syncCheck();
+  setInterval(syncCheck, 30000);
 
   // 設定コードのコピー／復元
   document.getElementById("copy-settings-code").addEventListener("click", function (e) {
