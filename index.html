@@ -483,6 +483,14 @@
   var unconfirmedSince = Date.now();
   var lastRecoveryAt = 0;
   var lastResumeAttemptAt = 0;
+  // 確定後フリーズ監視: 本編確定済みでも映像・音が止まることがあるため、
+  // 再生位置 getCurrentTime() の進行を見張る。進まなければ段階的に
+  // playVideo → ライブエッジへ seek → 再読み込み、と復旧を試みる。
+  var progressVideoId = null;   // 監視対象の本編ID
+  var lastProgressTime = -1;    // 最後に確認した再生位置（秒）
+  var lastProgressAt = 0;       // 再生位置が最後に進んだ壁時計時刻
+  var freezeStage = 0;          // 0:正常 1:playVideo済 2:seek済 3:再読み込み済
+  var lastFreezeReloadAt = 0;   // フリーズ起因の再読み込み頻度制限用
   document.body.classList.add("ad-mode");
 
   // 無条件ミュート（ユーザーの音声ON希望 muted=false でも本編未確定なら無音）
@@ -526,6 +534,10 @@
     contentConfirmed = false;
     confirmedContentId = null;
     playerError = false;
+    progressVideoId = null;
+    lastProgressTime = -1;
+    lastProgressAt = 0;
+    freezeStage = 0;
     unconfirmedSince = Date.now();
     setAdMode(true);
     forceMute();
@@ -580,16 +592,78 @@
     return "confirmed";
   }
   /*AD-EVAL-END*/
+  // 確定後のフリーズ検知・復旧（adCheck の確定時に毎秒呼ぶ）。
+  // 再生位置が進んでいれば正常。30秒進まなければ playVideo、
+  // 60秒でライブエッジへ seek（長尺/ライブのみ）、90秒で再読み込み。
+  // 再読み込みは5分に1回まで。復旧で未確定に戻るため広告fail-closedは維持。
+  function checkPlaybackProgress(cur, dur, isLive) {
+    if (!player || typeof player.getCurrentTime !== "function") return;
+    var now = Date.now();
+    var t = -1;
+    try { t = player.getCurrentTime() || 0; } catch (e) { return; }
+    if (cur !== progressVideoId || lastProgressTime < 0) {
+      progressVideoId = cur;
+      lastProgressTime = t;
+      lastProgressAt = now;
+      freezeStage = 0;
+      return;
+    }
+    // 0.5秒以上進んだ（ループで先頭に戻った場合も含む）ら正常
+    if (Math.abs(t - lastProgressTime) >= 0.5) {
+      lastProgressTime = t;
+      lastProgressAt = now;
+      freezeStage = 0;
+      return;
+    }
+    var stalledMs = now - lastProgressAt;
+    if (stalledMs >= 90000 && freezeStage < 3) {
+      if (now - lastFreezeReloadAt < 300000) return; // 頻度制限
+      freezeStage = 3;
+      lastFreezeReloadAt = now;
+      var expId = expectedContentId || cur;
+      var expListId = expectedPlaylistId;
+      var listIndex = -1;
+      if (expListId && typeof player.getPlaylistIndex === "function") {
+        try { listIndex = player.getPlaylistIndex(); } catch (e) {}
+      }
+      beginContentWait(expId, expListId);
+      try {
+        if (expListId && typeof player.loadPlaylist === "function") {
+          player.loadPlaylist({ list: expListId, listType: "playlist",
+            index: listIndex >= 0 ? listIndex : 0, startSeconds: 0 });
+        } else if (typeof player.loadVideoById === "function") {
+          player.loadVideoById({ videoId: expId });
+        }
+      } catch (e) {}
+      forceMute();
+    } else if (stalledMs >= 60000 && freezeStage < 2) {
+      freezeStage = 2;
+      // ライブ/長尺はライブエッジ（duration 付近）へ寄せて再開を促す。
+      // 通常動画は現在位置の少し先へ seek して詰まりを抜ける。
+      try {
+        if (typeof player.seekTo === "function") {
+          if ((isLive || dur > 3600) && dur > 0) player.seekTo(Math.max(0, dur - 5), true);
+          else player.seekTo(t + 2, true);
+        }
+        if (typeof player.playVideo === "function") player.playVideo();
+      } catch (e) {}
+    } else if (stalledMs >= 30000 && freezeStage < 1) {
+      freezeStage = 1;
+      try { if (typeof player.playVideo === "function") player.playVideo(); } catch (e) {}
+    }
+  }
   function adCheck(gen) {
     if (gen !== contentGeneration) return; // 古い世代の結果は破棄
     var result = "pending";
     var cur = "";
     var dur = 0;
     var state = -1;
+    var isLive = false;
     if (player && typeof player.getVideoData === "function") {
       try {
         var data = player.getVideoData() || {};
         cur = data.video_id || "";
+        isLive = !!data.isLive;
         dur = (typeof player.getDuration === "function") ? (player.getDuration() || 0) : 0;
         state = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
         var playlistIds = null;
@@ -628,9 +702,13 @@
       if (wasConfirmed && !muted && player && typeof player.isMuted === "function") {
         try { if (player.isMuted()) maybeUnmute(); } catch (e) {}
       }
+      // 確定後フリーズ監視。再読み込みへ倒れた場合は世代が進むのでここで終了
+      checkPlaybackProgress(cur, dur, isLive);
+      if (gen !== contentGeneration) return;
       scheduleAdCheck(1000); // 確定後もミッドロール監視を1秒間隔で継続
     } else if (playerError) {
       contentConfirmed = false;
+      progressVideoId = null; lastProgressTime = -1; freezeStage = 0;
       if (!unconfirmedSince) unconfirmedSince = Date.now();
       forceMute();
       if (maybeRecoverSource()) return;
@@ -638,6 +716,7 @@
     } else {
       // 広告・不確定: ミュート維持＋時計のみ。短い間隔で本編確定を待つ
       contentConfirmed = false;
+      progressVideoId = null; lastProgressTime = -1; freezeStage = 0;
       if (!unconfirmedSince) unconfirmedSince = Date.now();
       setAdMode(true);
       forceMute();
