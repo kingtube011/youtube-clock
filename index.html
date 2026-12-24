@@ -541,6 +541,35 @@
   "use strict";
   var DEFAULT_VIDEO_ID = "jfKfPfyJRdk"; // 既定の動画ID（lofi hip hop radio）
   var STORAGE_KEY = "youtube-clock-video-id";
+  // キュー方式プレイリスト: 限定公開リストは loadPlaylist だとiPhoneで
+  // 真っ暗（曲ID一覧が取れず本編確定しない）ため、動画ID一覧を時計側に
+  // 持って1曲ずつ loadVideoById で再生する。エラー曲は次へスキップ。
+  var QUEUE_PLAYLISTS = {
+    "PLtyTa863wFVEOsA2hxComAzxwRFp9L0fj": "ntRVm85--b4,PAEgjePd3r8,Mr2EWEPFtwk,7Jan-2W-IdY,IHaUGQVrBa8,7uCDRoFoWI4,FmzbRzpLx-Y,DCXYeC6-xeI,GpsX1d-iMlY,-O4MZ9TDJxw,kA_1chVgPVA,g_VMBjjOjvY,n2m9ebS3tEo,yXm_sCqjcnk,14cxcH1eiPc,rJupqzU7fyQ,txA54Lbx7iM,UPnJpElxD5Q,N2pFAltZSGs,F8e2ohz1Jwg,UtCbeOLdoeI,RNLZfpGoVjY,m1tbyQ5m_qs,848yw7CoAZg,ngF2HnWJ7Jk,TJqAXD4k4pI,-8uQShkKnvI,AL6hWKN0WQo,aVvWVytX_Go,4Wd6eks3aTY,hA3CH7-5Sro,wggigwtz4dQ,A5whU3LIbyA,740QbmWTFKw,toz5d1Y2v9g,hKcHV2SXwKs,w-F1RyGBT-A,4zJjiJPqWkQ,5YKwpVaIC78,EUwltT4HxhE,efzeF3g6Q20,sySlY1XKlhM,O4cFgI73pdw,ULt7q0EdARo,0FCvzsVlXpQ,EgFVHXzmlvU,IskPB96lf78,16wiTA8ZZ1w,qYi_E2imPaw,VnazLWANTVU,cVwV-K-tiZw,jrFGNU6wZMY,cxq6ggYxvso,0idkxPJuJLQ,8bALOZ5K7QU,XqIYRUzxSNU,NUlawqg-pIA,wimSvCUYCQ0,bIe85T12q9s,v-99b8credU,4j3EgUtFMYU,QZl-QVBekq4,ki6GXlRBDX0,w_Ti0BjMR2I,ttdKyMwoaes,8UYqBJz5VAY,4psgi2NlKX0,4so4ppOi1xQ,TsOPT1ZR2Vg,BbDFPRwY7l8,s7GWKR6W2kQ,zxpUnRbmUsQ,I2lwBfsfV5k,xRl-RPv5bU8,woa47UEn4co,0PbQmAQFFN8,KgJvSGEO_Nw,uQGVWhSnQZ0,BNxf5_bLZh4,_GX3D32b3TI,Rbgw_rduQpM,_ewzhDLGpZY,VQvbdJB8aD8,hQ1opiocXxk,KAaUyVJoNAE,ZuCgdRhTHVc,Kt451YtL-Vs,75g7GdgbkRU,7ry9vGBuwaE,X_QI7Pe06tQ,vH0CYXqvZHc,kNDbaYEp0tU,_m13Cwd_x9I,nmv8HwUvc-k,iZQ8mm2Fg9c,D8FYxizdijE,_NbjKXEbde4,lizQBukq0ic,1IVfW_rvxQw,ua02dloykJ4,IwYZTBzbsYs,Gqfq_8jPw8Q,5CSNv9MNEC4,fK9kWmzgxC4,NIioTc_Yz_0,vwZAqxL8rgs,eQj3uvNP4Ew,trlVHJTeQxk,BHTXipzu3e4,E_7-XHjgPGw,bsuFYpstJFw,d5UvZI8iSlU,X55QEsB64O8,enmiVdeZDqg,2EmstVQeEiA,zySlbZ8JVAM,NWFjBDS_gUs,k3dEP2Ll3ng,dtN5DJ9Gvh4,rsf_gTZG4cI,m9SMT5ipbxk,ux8k1HjHrcU,yDUuNOzmTfM,hlCJ5puEKfQ,P_glZtd5wp0,RAJTppa96FE,H2r25lVcIHw,3wOp4gv-aIY,oPGtAA2HaS8,EZy_vHyFedw,5ICmO8CqdUY,FUgH2zd2Nxo,LHw5fx28SJY,T__8U0FUwpo,3qvMBFAPgD8,Z-WdGYi9Pv4,3HuyRf6tV4E,3ZJQ041XKig,je5zd1nFdyk,7i_nc5GGIsI,kHXLTei_L7s,vHfAjfKVMew,wVPa6DqtR3I,EwpKUV0ECvQ,gxkoCq515zw,nfZzghzz1NI,XTDjp4YdS1o,ViOzYSYWCMM,2RWOBssRXFE,QHnJlBoHFs0,yMvp0zH3d8A,fmwkNo_Z9Jw,nZK-M0BFmEI,zRBcYVY5A2Y,XZ2C0YBo6BE,pYOVye9JNpY,uYm4xArhHqE,LA7SpEWaQRw,Qh6aSTTkmEs,eywE7E6dQOo,ZXsPQ7ySC3g,tYP-i_tShDY,68aA_o4yGwo,iAOTwdlEdVg,Wxy0fBsfh_0,iykAM_McguQ,NDJeKkyNjXc,HzuqwxDl8No,C_dowzv5Wr8,zcgIguc-zXM,dGZqpVCJP3k,qFeKKGDoF2E,jOPAVDmODyQ,ip4ZNVHj_BU,0ad7f0H5wmY,N7SYttdQhmQ,Z6ji6kls_OA,RKf6K7O0Hrk,I0qWfBT7F_w,Q9cRlEaoZlA,p7NsHCeF9cA,F4L6ex7z4r0,7r1cTzPrzXg,0r399LOfHG8,q-DMjmi61y8,hYF438PiuPI,DSEb-XR1boo,eHTeP9QQ_fs,nSZ36z3_10g,OKeFoFFwYJM,KJjVgpCmiks,7JI8XY1Fvto,gYwGfLvAJ5w,03BzZld9lvE,y9P1as_NGCw,AuBcfQ_HafE,ZdzoLCLliW0,hRix1pT4vGE,0jWuVPzHPfM,GVFekugUxpk,FJOUiX0uuYM,Tj9fTEK-BA8,3p4L3XYHXio,NGDi89A5FcU,wNjvuRZtQeI,jVlJEmfGau4,cbpGbmuGLLw,kV5epu-955k,BQ80slZEGLU,9MjAJSoaoSo,dj2xoEAV_K8,OF45OXeH5VM,by4SYYWlhEs,gNYZfmHGbW8,Z176IPgUPVQ,qoHZYaA4NhY,2PbI5-ZznHo,REyNsdYFHeA,JcDkds9WoJs,cDwcpIMge_s,wQBxYzUpQmE,RHBh8Ra7AEs,rpL0Zcr0etc,yXmsyECQs8U,8f9-gga-q_4,bt8wNQJaKAk,xXB3Hj0hvYA,cj3Q_bh_UTQ,HypT0nyEgbA,hg2Idg-FjXs,bFOT9b1WKbg,wst3bEZ2Lpw,Isb7Q4jEA04,xQS6sE5K0pY,UjM5Zda7S1c".split(",")
+  };
+  var queueListId = null;   // キュー再生中のリストID（それ以外は null）
+  var queueIndex = 0;       // キュー内の現在位置
+  var queueSkipTimer = null;
+  var queueEndedGuard = ""; // ENDED二重発火で2曲進まないためのガード
+  function queueIds(listId) { return QUEUE_PLAYLISTS[listId] || null; }
+  function isQueueMode() {
+    return !!(queueListId && expectedPlaylistId === queueListId && queueIds(queueListId));
+  }
+  function queueSavedIndex(listId) {
+    var ids = queueIds(listId);
+    if (!ids || !ids.length) return 0;
+    try {
+      var n = parseInt(localStorage.getItem("youtube-clock-queue-index:" + listId), 10);
+      if (isFinite(n) && n >= 0) return n % ids.length;
+    } catch (e) {}
+    return 0;
+  }
+  function queueSaveIndex() {
+    if (!queueListId) return;
+    try {
+      localStorage.setItem("youtube-clock-queue-index:" + queueListId, String(queueIndex));
+    } catch (e) {}
+  }
 
   function extractVideoId(input) {
     if (!input) return null;
@@ -570,7 +599,14 @@
     var listId = extractPlaylistId(input);
     var vid = extractVideoId(input);
     if (!listId && !vid) return false;
-    if (listId) {
+    if (listId && queueIds(listId)) {
+      // キュー方式: ID一覧を1曲ずつ再生（URLにv=があればその曲から、
+      // 無ければ保存済みの続き位置から）
+      try { localStorage.setItem(STORAGE_KEY, "list:" + listId); } catch (e) {}
+      var qIds = queueIds(listId);
+      var qIdx = vid ? qIds.indexOf(vid) : -1;
+      startQueuePlaylist(listId, qIdx >= 0 ? qIdx : undefined);
+    } else if (listId) {
       // 切替の最初にミュートし、本編確認まで解除しない（fail-closed）
       playlistErrorStreak = 0;
       beginContentWait(null, listId);
@@ -596,7 +632,11 @@
     if (fromUrl) return fromUrl;
     try {
       var raw = localStorage.getItem(STORAGE_KEY) || "";
-      if (raw.indexOf("list:") === 0) { window.__initialPlaylist = raw.slice(5); }
+      if (raw.indexOf("list:") === 0) {
+        window.__initialPlaylist = raw.slice(5);
+        var qIds0 = queueIds(window.__initialPlaylist);
+        if (qIds0 && qIds0.length) return qIds0[queueSavedIndex(window.__initialPlaylist)];
+      }
       var saved = extractVideoId(raw);
       if (saved) return saved;
     } catch (e) { /* localStorage不可でも続行 */ }
@@ -608,8 +648,13 @@
   // 「広告を検知してミュート」ではなく「本編が確認できるまでミュート維持、
   // 確認後にだけ解除」。YouTube APIに広告イベントはないため推定だが、
   // 不確定な間は常に無音＋時計のみ表示に倒す。広告ブロックはしない。
-  var expectedContentId = window.__initialPlaylist ? null : videoId;
+  var expectedContentId = (window.__initialPlaylist && !queueIds(window.__initialPlaylist))
+    ? null : videoId;
   var expectedPlaylistId = window.__initialPlaylist || null;
+  if (expectedPlaylistId && queueIds(expectedPlaylistId)) {
+    queueListId = expectedPlaylistId;
+    queueIndex = queueSavedIndex(expectedPlaylistId);
+  }
   var contentConfirmed = false;   // 現在の本編を確認済みか
   var confirmedContentId = null;  // 確認済み本編のID
   var contentGeneration = 0;      // 切替世代（古いチェック結果を破棄）
@@ -750,6 +795,14 @@
   // 動画/再生リスト切替・ループ再開の入口: 世代を進め、未確定に戻して即ミュート
   function beginContentWait(expId, expListId) {
     contentGeneration++;
+    // キュー再生中は期待ID＝現在の曲ID（単体動画として本編判定する）。
+    // 別ソースへの切替（expListIdがキューリストでない）でキューを解除。
+    if (queueListId && expListId === queueListId) {
+      if (!expId) expId = queueIds(queueListId)[queueIndex];
+    } else if (queueListId) {
+      queueListId = null;
+      if (queueSkipTimer) { clearTimeout(queueSkipTimer); queueSkipTimer = null; }
+    }
     expectedContentId = expId || null;
     expectedPlaylistId = expListId || null;
     contentConfirmed = false;
@@ -773,7 +826,63 @@
   // 再生リスト開始の共通入口。ミュート開始（iOS自動再生条件）＋
   // loadPlaylist後に playVideo を数回促す（iOSでキュー止まりになる対策）。
   // 音は本編確定まで forceMute / maybeUnmute のfail-closedを維持する。
+  // キュー方式プレイリスト開始。index省略時は保存済みの続き位置から。
+  function startQueuePlaylist(listId, index) {
+    var ids = queueIds(listId);
+    if (!ids || !ids.length) return false;
+    queueListId = listId;
+    playlistErrorStreak = 0;
+    playQueueAt(typeof index === "number" && index >= 0 ? index : queueSavedIndex(listId));
+    return true;
+  }
+  // キューの指定曲を単体動画として再生する。位置はlocalStorageに保存し
+  // 再起動後も続きから。スキップ中（連続エラー中）はバナーに試行中の
+  // 曲番号を表示する。
+  function playQueueAt(index) {
+    var ids = queueListId ? queueIds(queueListId) : null;
+    if (!ids || !ids.length) return;
+    var n = ids.length;
+    queueIndex = ((index % n) + n) % n;
+    queueSaveIndex();
+    videoId = ids[queueIndex];
+    if (queueSkipTimer) { clearTimeout(queueSkipTimer); queueSkipTimer = null; }
+    beginContentWait(videoId, queueListId);
+    if (playlistErrorStreak > 0) {
+      showPlayerStatus("再生リスト " + (queueIndex + 1) + "/" + n +
+        "曲目を試行中（" + playlistErrorStreak + "曲連続エラーでスキップ中）");
+    }
+    if (!player || typeof player.loadVideoById !== "function") return;
+    forceMute();
+    try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
+    try { player.loadVideoById({ videoId: videoId }); } catch (e) {}
+    forceMute();
+    var wantId = videoId;
+    [400, 1200].forEach(function (ms) {
+      setTimeout(function () {
+        if (!player || !isQueueMode() || expectedContentId !== wantId) return;
+        try {
+          var st = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
+          if (st === -1 || st === 5 || st === 2) player.playVideo();
+        } catch (e) {}
+        forceMute();
+        scheduleAdCheck(0);
+      }, ms);
+    });
+    scheduleAdCheck(0);
+  }
+  function queueAdvance(delta) {
+    if (!isQueueMode()) return;
+    playQueueAt(queueIndex + (delta || 1));
+  }
   function startPlaylist(listId, index) {
+    if (queueIds(listId)) { // キューリストはloadPlaylistを使わない
+      if (queueListId === listId && typeof index === "number" && index >= 0) {
+        playQueueAt(index);
+      } else {
+        startQueuePlaylist(listId, typeof index === "number" && index >= 0 ? index : undefined);
+      }
+      return;
+    }
     if (!player || typeof player.loadPlaylist !== "function") return;
     lastKnownPlaylistIndex = index >= 0 ? index : 0;
     forceMute();
@@ -803,6 +912,7 @@
   // indexが取れない場合は直近に分かっていたindex、それも無ければ
   // 連続エラー数（開始曲からのオフセット）から次indexを推定する。
   function advancePlaylist(listId, fromIdx, ids, fromVideoId) {
+    if (queueIds(listId)) { queueAdvance(1); return queueIndex; }
     if (!player || expectedPlaylistId !== listId) return -1;
     var base = (typeof fromIdx === "number" && fromIdx >= 0) ? fromIdx
       : lastKnownPlaylistIndex;
@@ -984,7 +1094,9 @@
       }
       beginContentWait(expListId ? null : expId, expListId);
       try {
-        if (expListId) {
+        if (isQueueMode()) {
+          playQueueAt(queueIndex);
+        } else if (expListId) {
           startPlaylist(expListId, listIndex >= 0 ? listIndex : 0);
         } else if (typeof player.loadVideoById === "function") {
           player.loadVideoById({ videoId: expId });
@@ -1029,7 +1141,9 @@
         if (typeof player.getCurrentTime === "function") {
           curPos = player.getCurrentTime() || 0;
         }
-        if (expectedPlaylistId) {
+        if (isQueueMode()) {
+          playlistIndex = queueIndex; // 曲ID一覧は時計側キューが正
+        } else if (expectedPlaylistId) {
           if (typeof player.getPlaylist === "function") playlistIds = player.getPlaylist();
           if (typeof player.getPlaylistIndex === "function") playlistIndex = player.getPlaylistIndex();
           if (playlistIndex >= 0) lastKnownPlaylistIndex = playlistIndex;
@@ -1050,7 +1164,7 @@
           playlistIds: playlistIds, playlistIndex: playlistIndex,
           knownDuration: cur ? knownDurations[cur] : null,
           confirmedId: confirmedContentId,
-          expectedPlaylist: !!expectedPlaylistId,
+          expectedPlaylist: !!expectedPlaylistId && !isQueueMode(),
           currentTime: curPos, progressSec: progressSec, sameCurMs: sameCurMs,
           unconfirmedMs: unconfirmedSince ? (Date.now() - unconfirmedSince) : 0
         });
@@ -1110,6 +1224,14 @@
     if (!unconfirmedSince) return;
     var elapsedSec = Math.floor((Date.now() - unconfirmedSince) / 1000);
     if (expectedPlaylistId ? elapsedSec < 3 : elapsedSec < 10) return;
+    if (isQueueMode()) {
+      var qTotal = queueIds(queueListId).length;
+      showPlayerStatus("再生リスト " + (queueIndex + 1) + "/" + qTotal +
+        "曲目を確認中 " + elapsedSec + "秒" +
+        (playlistErrorStreak > 0
+          ? "（" + playlistErrorStreak + "曲連続エラーでスキップ中）" : ""));
+      return;
+    }
     var stateNames = { "-1": "未開始", "0": "終了", "1": "再生中", "2": "一時停止",
       "3": "バッファリング", "5": "キュー止まり" };
     var reason;
@@ -1139,6 +1261,28 @@
   // 未確定タイマーと段数を保持する（リセットで無限に初段へ戻らない）。
   function maybeRecoverPlaylist(state) {
     if (!expectedPlaylistId || !player || !unconfirmedSince) return false;
+    if (isQueueMode()) {
+      // エラーにならず未確定のまま止まる曲（キュー止まり等）の復旧:
+      // 5秒/12秒 playVideo → 20秒 次曲 → 以後60秒ごとに次曲
+      var qElapsed = Date.now() - unconfirmedSince;
+      var qStageTimes = [5000, 12000, 20000];
+      var qDueAt = playlistRecoveryStage < qStageTimes.length
+        ? qStageTimes[playlistRecoveryStage]
+        : 20000 + (playlistRecoveryStage - qStageTimes.length + 1) * 60000;
+      if (qElapsed < qDueAt) return false;
+      var qStage = playlistRecoveryStage++;
+      forceMute();
+      try {
+        if (qStage < 2) {
+          if (state !== 1 && typeof player.playVideo === "function") player.playVideo();
+        } else {
+          playlistErrorStreak++;
+          queueAdvance(1);
+        }
+      } catch (e) {}
+      forceMute();
+      return true;
+    }
     var elapsed = Date.now() - unconfirmedSince;
     var stageTimes = [5000, 12000, 20000, 35000];
     var dueAt = playlistRecoveryStage < stageTimes.length
@@ -1185,7 +1329,10 @@
     beginContentWait(expListId ? null : expId, expListId); // 未確定タイマーもここでリセット
     if (!player) return true;
     try {
-      if (expListId) {
+      if (isQueueMode()) {
+        playlistErrorStreak++;
+        queueAdvance(1);
+      } else if (expListId) {
         // 5分止まっていた曲は埋め込み禁止等の可能性が高いので次曲から再開
         var curIdx = -1, curVid2 = "";
         try { curIdx = player.getPlaylistIndex(); } catch (e2) {}
@@ -1262,7 +1409,12 @@
           e.target.mute();
           try { if (typeof settings !== "undefined" && settings) e.target.setVolume(settings.volume); } catch (err) {}
           applyCaptionsSoon(e.target);
-          if (window.__initialPlaylist) {
+          if (queueListId && queueIds(queueListId)) {
+            // 起動時保存分・準備前に指定された分とも、保存位置の続きから
+            startQueuePlaylist(queueListId, queueIndex);
+          } else if (window.__initialPlaylist && queueIds(window.__initialPlaylist)) {
+            startQueuePlaylist(window.__initialPlaylist); // 保存位置の続きから
+          } else if (window.__initialPlaylist) {
             playlistErrorStreak = 0;
             startPlaylist(window.__initialPlaylist, 0);
           } else {
@@ -1278,6 +1430,17 @@
           applyCaptions(e.target);
           if (e.data === YT.PlayerState.PLAYING || e.data === YT.PlayerState.BUFFERING) {
             applyCaptionsSoon(e.target);
+          }
+          if (e.data === YT.PlayerState.ENDED && isQueueMode()) {
+            // 曲終了で次曲へ（末尾で先頭へ戻る）。ENDED二重発火ガード付き
+            var endedKey = queueIndex + ":" + expectedContentId;
+            if (queueEndedGuard !== endedKey) {
+              queueEndedGuard = endedKey;
+              setTimeout(function () { queueEndedGuard = ""; }, 3000);
+              playlistErrorStreak = 0;
+              queueAdvance(1);
+            }
+            return;
           }
           if (e.data === YT.PlayerState.ENDED && window.__clockLoop !== false) {
             var atPlaylistEnd = false;
@@ -1312,6 +1475,35 @@
           // 単体動画は最大3回まで再読み込みで再試行する。
           var code = (e && e.data != null) ? e.data : "?";
           forceMute();
+          if (isQueueMode() && player) {
+            // 埋め込み禁止（101/150）等の曲は次曲へスキップ。全曲まで
+            // 試行可だが、高速スキップで止まらないよう間隔を空ける。
+            if (queueSkipTimer) return; // 同じ曲のエラー二重発火を無視
+            playlistErrorStreak++;
+            var qIds2 = queueIds(queueListId);
+            if (playlistErrorStreak >= qIds2.length) {
+              showPlayerError(code, "全" + qIds2.length +
+                "曲とも再生できませんでした。アプリを再起動してください");
+              playerError = true;
+              contentConfirmed = false;
+              confirmedContentId = null;
+              if (!unconfirmedSince) unconfirmedSince = Date.now();
+              adMode = false;
+              document.body.classList.remove("ad-mode");
+              scheduleAdCheck(1000);
+              return;
+            }
+            var nextIdx = (queueIndex + 1) % qIds2.length;
+            showPlayerError(code, "次の曲へスキップします（" +
+              (nextIdx + 1) + "/" + qIds2.length + "曲目を試行、" +
+              playlistErrorStreak + "曲連続エラー）");
+            var skipDelay = 500 + Math.min(playlistErrorStreak, 10) * 100;
+            queueSkipTimer = setTimeout(function () {
+              queueSkipTimer = null;
+              if (isQueueMode()) queueAdvance(1);
+            }, skipDelay);
+            return;
+          }
           if (expectedPlaylistId && player) {
             playlistErrorStreak++;
             var ids = null, idx = -1;
@@ -1409,7 +1601,9 @@
     beginContentWait(expListId ? null : expId, expListId);
     if (!player) return;
     try {
-      if (expListId) {
+      if (isQueueMode()) {
+        playQueueAt(queueIndex);
+      } else if (expListId) {
         startPlaylist(expListId, listIndex);
       } else if (expId && typeof player.loadVideoById === "function") {
         player.loadVideoById({ videoId: expId });
@@ -2830,12 +3024,26 @@
     setTimeout(updatePlayerUi, 120);
   });
   pcPrevBtn.addEventListener("click", function () {
+    if (isQueueMode()) {
+      playlistErrorStreak = 0;
+      queueAdvance(-1);
+      freezeStage = 0;
+      scheduleAdCheck(0);
+      return;
+    }
     if (!expectedPlaylistId || !player || typeof player.previousVideo !== "function") return;
     try { player.previousVideo(); } catch (e) {}
     freezeStage = 0;
     scheduleAdCheck(0);
   });
   pcNextBtn.addEventListener("click", function () {
+    if (isQueueMode()) {
+      playlistErrorStreak = 0;
+      queueAdvance(1);
+      freezeStage = 0;
+      scheduleAdCheck(0);
+      return;
+    }
     if (!expectedPlaylistId || !player) return;
     var ids = null, idx = -1, curVid = "";
     try { ids = player.getPlaylist(); } catch (e) {}
