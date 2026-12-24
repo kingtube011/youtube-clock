@@ -40,6 +40,14 @@
     background: rgba(0, 0, 0, 0.35);
     pointer-events: none;
   }
+  /* 字幕マスク: iOSで字幕モジュール操作が効かない場合の確実な回避。
+     iframe内の字幕はCSSで消せないため、下部をグラデーション帯で覆う */
+  #caption-mask {
+    position: fixed; left: 0; right: 0; bottom: 0; height: 22vh; z-index: 5;
+    background: linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.92) 45%, #000 75%);
+    pointer-events: none; display: none;
+  }
+  body.caption-mask #caption-mask { display: block; }
   /* 時計 */
   #clock-box {
     position: fixed; inset: 0; z-index: 6;
@@ -362,6 +370,7 @@
 <div id="player-wrap"><div id="player"></div></div>
 <div id="bg-image" style="position:fixed;inset:0;background-size:cover;background-position:center;display:none"></div>
 <div id="overlay"></div>
+<div id="caption-mask"></div>
 <div id="clock-box">
   <div id="time">--:--</div>
   <div id="date"></div>
@@ -411,6 +420,8 @@
     <div class="note">動画の切り替えはこのURL入力と遠隔同期の2通りです。</div>
     <div class="row"><label>動画をループ再生</label><input type="checkbox" id="set-loop"></div>
     <div class="row"><label>高画質モード（2倍描画）</label><input type="checkbox" id="set-hq"></div>
+    <div class="row"><label>字幕を表示</label><input type="checkbox" id="set-captions"></div>
+    <div class="row"><label>字幕を下部の帯で隠す（消えない時用）</label><input type="checkbox" id="set-captionmask"></div>
     <div class="row"><label>再生UIを表示</label><input type="checkbox" id="set-player"></div>
     <div class="row"><label>ガラスカードは常に表示する</label><input type="checkbox" id="set-player-always"></div>
     <div class="row"><label>ガラスカード位置（横）</label><input type="range" id="set-playerx" min="-2" max="70" step="1"><span class="val" id="val-playerx"></span></div>
@@ -645,6 +656,39 @@
     }
     if (on) forceMute(); else maybeUnmute();
   }
+  // 字幕制御: cc_load_policy=0 は「ユーザー設定に従う」意味で、端末/アカウント側で
+  // 字幕ONだと埋め込みでも出てしまう。そのためモジュール自体を unload し、
+  // トラック選択も空にして、切替・広告後・状態変化のたびに再適用する。
+  function captionsWanted() {
+    try { return !!(typeof settings !== "undefined" && settings && settings.captions); }
+    catch (e) { return false; }
+  }
+  function applyCaptions(target) {
+    var pl = target || (typeof player !== "undefined" ? player : null);
+    if (!pl) return;
+    if (captionsWanted()) {
+      try { if (typeof pl.loadModule === "function") pl.loadModule("captions"); } catch (e) {}
+      try { if (typeof pl.loadModule === "function") pl.loadModule("cc"); } catch (e) {}
+      try {
+        var list = (typeof pl.getOption === "function") ? pl.getOption("captions", "tracklist") : null;
+        if (list && list.length && typeof pl.setOption === "function") {
+          pl.setOption("captions", "track", list[0]);
+        }
+      } catch (e) {}
+    } else {
+      try { if (typeof pl.setOption === "function") pl.setOption("captions", "track", {}); } catch (e) {}
+      try { if (typeof pl.setOption === "function") pl.setOption("cc", "track", {}); } catch (e) {}
+      try { if (typeof pl.unloadModule === "function") pl.unloadModule("captions"); } catch (e) {}
+      try { if (typeof pl.unloadModule === "function") pl.unloadModule("cc"); } catch (e) {}
+    }
+  }
+  // 字幕モジュールは動画開始後に遅れて読み込まれることがあるため、少し置いて再適用
+  function applyCaptionsSoon(target) {
+    applyCaptions(target);
+    [400, 1200, 3000].forEach(function (ms) {
+      setTimeout(function () { applyCaptions(target); }, ms);
+    });
+  }
   // 動画/再生リスト切替・ループ再開の入口: 世代を進め、未確定に戻して即ミュート
   function beginContentWait(expId, expListId) {
     contentGeneration++;
@@ -660,6 +704,7 @@
     unconfirmedSince = Date.now();
     setAdMode(true);
     forceMute();
+    applyCaptionsSoon();
     scheduleAdCheck(0);
   }
   function scheduleAdCheck(delay) {
@@ -811,6 +856,7 @@
       if (dur > 0) knownDurations[cur] = dur;
       setAdMode(false);
       maybeUnmute();
+      if (!wasConfirmed) applyCaptionsSoon();
       // 一時停止/バッファリングで止まっていたら再生再開を試みる。
       // 新規確定時（grace経由含む）は即時、確定済みの継続中は1分に1回まで
       if ((state === 2 || state === 3) && player && typeof player.playVideo === "function" &&
@@ -890,7 +936,7 @@
         rel: 0,
         modestbranding: 1,
         iv_load_policy: 3,
-        cc_load_policy: 0,
+        cc_load_policy: captionsWanted() ? 1 : 0,
         fs: 0,
         disablekb: 1
       },
@@ -899,8 +945,7 @@
           window.__playerReady = true; // 遠隔同期の適用可否判定用
           e.target.mute();
           try { if (typeof settings !== "undefined" && settings) e.target.setVolume(settings.volume); } catch (err) {}
-          try { e.target.unloadModule("captions"); } catch (err) {}
-          try { e.target.unloadModule("cc"); } catch (err) {}
+          applyCaptionsSoon(e.target);
           if (window.__initialPlaylist) {
             e.target.loadPlaylist({ list: window.__initialPlaylist, listType: "playlist", index: 0, startSeconds: 0 });
             e.target.mute();
@@ -909,7 +954,15 @@
           }
           scheduleAdCheck(0);
         },
+        onApiChange: function (e) {
+          // 字幕モジュールが読み込まれた瞬間に消す（遅れて出る字幕対策）
+          applyCaptions(e.target);
+        },
         onStateChange: function (e) {
+          applyCaptions(e.target);
+          if (e.data === YT.PlayerState.PLAYING || e.data === YT.PlayerState.BUFFERING) {
+            applyCaptionsSoon(e.target);
+          }
           if (e.data === YT.PlayerState.ENDED && window.__clockLoop !== false) {
             var atPlaylistEnd = false;
             if (expectedPlaylistId) {
@@ -1070,7 +1123,7 @@
     letterSpacing: 1,
     volume: 100, font: "system", layoutOrder: "time-date", align: "center",
     showWeather: false, hq: true, showPlayer: true, playerAlwaysShow: false,
-    playerX: 0, playerY: 0, playerSize: 100, playerFrost: 50
+    playerX: 0, playerY: 0, playerSize: 100, playerFrost: 50, captions: false, captionMask: false
   };
   var preset2Look = JSON.parse(JSON.stringify(defaultLook));
   preset2Look.size = 70; preset2Look.posY = -35; preset2Look.posX = -22;
@@ -1158,7 +1211,7 @@
     dateRatio: "r", gap: "g", dateWeight: "W", letterSpacing: "e",
     volume: "v", font: "f", layoutOrder: "l", align: "a",
     showWeather: "t", hq: "q", showPlayer: "U", playerAlwaysShow: "K",
-    playerX: "X", playerY: "Y", playerSize: "Z", playerFrost: "F"
+    playerX: "X", playerY: "Y", playerSize: "Z", playerFrost: "F", captions: "C", captionMask: "M"
   };
   var CODE_KEYS_REV = {};
   for (var ck in CODE_KEYS) CODE_KEYS_REV[CODE_KEYS[ck]] = ck;
@@ -1284,6 +1337,7 @@
     var wrap = document.getElementById("player-wrap");
     var hq = settings.hq !== false;
     document.body.classList.toggle("hq", hq);
+    document.body.classList.toggle("caption-mask", !!settings.captionMask && !settings.captions);
     wrap.style.filter = settings.blur > 0 ? "blur(" + (settings.blur * (hq ? 2 : 1)) + "px)" : "none";
     wrap.style.transform = "translate(-50%, -50%) scale(" +
       ((hq ? 0.5 : 1) * (settings.blur > 0 ? blurScale : 1)) + ")";
@@ -1377,11 +1431,14 @@
     if (snap.playerY === undefined) merged.playerY = settings.playerY || 0;
     if (snap.playerSize === undefined) merged.playerSize = settings.playerSize || 100;
     if (snap.playerFrost === undefined) merged.playerFrost = isFinite(Number(settings.playerFrost)) ? Number(settings.playerFrost) : 50;
+    if (snap.captions === undefined) merged.captions = !!settings.captions;
+    if (snap.captionMask === undefined) merged.captionMask = !!settings.captionMask;
     merged.presets = settings.presets;
     merged.__migrations = settings.__migrations;
     merged.__version = SETTINGS_VERSION;
     settings = merged;
     applyVolume();
+    applyCaptionsSoon();
   }
   // URLのあるプリセットでスナップショット未保存のものだけ、現在の設定で補う
   (function () {
@@ -1413,6 +1470,8 @@
     document.getElementById("set-autohide").checked = settings.autoHide;
     document.getElementById("set-loop").checked = settings.loop;
     document.getElementById("set-hq").checked = settings.hq !== false;
+    document.getElementById("set-captions").checked = !!settings.captions;
+    document.getElementById("set-captionmask").checked = !!settings.captionMask;
     document.getElementById("set-player").checked = settings.showPlayer !== false;
     document.getElementById("set-player-always").checked = !!settings.playerAlwaysShow;
     document.getElementById("set-playerx").value = Math.round(settings.playerX || 0);
@@ -1563,6 +1622,12 @@
   bind("set-autohide", "autoHide", function (el) { return el.checked; });
   bind("set-loop", "loop", function (el) { return el.checked; });
   bind("set-hq", "hq", function (el) { return el.checked; });
+  document.getElementById("set-captions").addEventListener("input", function (e) {
+    settings.captions = e.target.checked;
+    saveSettings(); applySettings();
+    applyCaptionsSoon();
+  });
+  bind("set-captionmask", "captionMask", function (el) { return el.checked; });
   document.getElementById("set-player").addEventListener("input", function (e) {
     settings.showPlayer = e.target.checked;
     saveSettings(); applySettings();
