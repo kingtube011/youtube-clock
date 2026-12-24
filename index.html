@@ -382,7 +382,8 @@
     <div class="row"><label>動画をループ再生</label><input type="checkbox" id="set-loop"></div>
     <div class="row"><label>高画質モード（2倍描画）</label><input type="checkbox" id="set-hq"></div>
     <div class="row"><label>再生UIを表示</label><input type="checkbox" id="set-player"></div>
-    <div class="note">再生UIは左下のガラスカードです。「ボタンを自動で隠す」がONのときはボタンと一緒に自動で隠れ、画面タップで再表示されます。</div>
+    <div class="row"><label>ガラスカードは常に表示する</label><input type="checkbox" id="set-player-always"></div>
+    <div class="note">再生UIは左下のガラスカードです。「ボタンを自動で隠す」がONのときは通常ボタンと一緒に自動で隠れますが、「ガラスカードは常に表示する」がONならカードだけは消えません。広告・未確定中はどちらでも隠れます。</div>
     <div class="group-head">時計プリセット</div>
     <div id="preset-list"></div>
     <button id="add-preset" type="button">＋ プリセットを追加</button>
@@ -1034,7 +1035,7 @@
     loop: true, blur: 0, dateRatio: 80, gap: -5, dateWeight: "800",
     letterSpacing: 1,
     volume: 100, font: "system", layoutOrder: "time-date", align: "center",
-    showWeather: false, hq: true, showPlayer: true
+    showWeather: false, hq: true, showPlayer: true, playerAlwaysShow: false
   };
   var preset2Look = JSON.parse(JSON.stringify(defaultLook));
   preset2Look.size = 70; preset2Look.posY = -35; preset2Look.posX = -22;
@@ -1121,7 +1122,7 @@
     padHour: "P", shadow: "H", autoHide: "A", loop: "L", blur: "b",
     dateRatio: "r", gap: "g", dateWeight: "W", letterSpacing: "e",
     volume: "v", font: "f", layoutOrder: "l", align: "a",
-    showWeather: "t", hq: "q", showPlayer: "U"
+    showWeather: "t", hq: "q", showPlayer: "U", playerAlwaysShow: "K"
   };
   var CODE_KEYS_REV = {};
   for (var ck in CODE_KEYS) CODE_KEYS_REV[CODE_KEYS[ck]] = ck;
@@ -1261,7 +1262,15 @@
     document.getElementById("val-gap").textContent = settings.gap;
     window.__clockLoop = settings.loop;
     var pui = document.getElementById("player-ui");
-    if (pui) pui.style.display = settings.showPlayer === false ? "none" : "";
+    if (pui) {
+      pui.style.display = settings.showPlayer === false ? "none" : "";
+      // 常時表示ONなら自動非表示で消えた状態から即戻す
+      // （広告・未確定中は body.ad-mode のCSS !important が優先され隠れたまま）
+      if (settings.playerAlwaysShow) {
+        pui.style.opacity = "1";
+        pui.style.pointerEvents = "";
+      }
+    }
     tick();
   }
   function saveSettings() {
@@ -1329,6 +1338,7 @@
     document.getElementById("set-loop").checked = settings.loop;
     document.getElementById("set-hq").checked = settings.hq !== false;
     document.getElementById("set-player").checked = settings.showPlayer !== false;
+    document.getElementById("set-player-always").checked = !!settings.playerAlwaysShow;
     document.getElementById("set-blur").value = settings.blur;
     document.getElementById("set-dateratio").value = settings.dateRatio;
     document.getElementById("set-gap").value = settings.gap;
@@ -1463,6 +1473,7 @@
   bind("set-loop", "loop", function (el) { return el.checked; });
   bind("set-hq", "hq", function (el) { return el.checked; });
   bind("set-player", "showPlayer", function (el) { return el.checked; });
+  bind("set-player-always", "playerAlwaysShow", function (el) { return el.checked; });
   bind("set-blur", "blur", function (el) { return Number(el.value); });
   bind("set-dateratio", "dateRatio", function (el) { return Number(el.value); });
   bind("set-gap", "gap", function (el) { return Number(el.value); });
@@ -1599,7 +1610,11 @@
         buttonsEl.style.opacity = "0";
         buttonsEl.style.pointerEvents = "none";
         var p = document.getElementById("player-ui");
-        if (p) { p.style.opacity = "0"; p.style.pointerEvents = "none"; }
+        // 常時表示ONのときはガラスカードだけ自動非表示の対象外
+        // （広告・未確定中は body.ad-mode のCSSで隠れる）
+        if (p && !settings.playerAlwaysShow) {
+          p.style.opacity = "0"; p.style.pointerEvents = "none";
+        }
       }, 4000);
     }
   }
