@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
 <title>Clock</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -87,6 +88,16 @@
     opacity: 0 !important; visibility: hidden !important;
   }
   body.ad-mode #overlay { background: #000 !important; }
+  /* 再生エラー表示: 黒画面のまま理由不明にならないよう小さく出す */
+  #player-error {
+    position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom));
+    transform: translateX(-50%); z-index: 40; max-width: min(92vw, 560px);
+    padding: 8px 14px; border-radius: 999px; pointer-events: none;
+    background: rgba(20,20,20,0.72); color: #fff; font-size: 13px; line-height: 1.4;
+    text-align: center; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.18); display: none;
+  }
+  #player-error.show { display: block; }
   .wide-btn {
     width: 100%; padding: 12px; border-radius: 12px; border: 0; margin-top: 10px;
     background: rgba(255,255,255,0.16); color: #fff; font-size: 15px; cursor: pointer;
@@ -411,6 +422,7 @@
   </div>
   <div id="player-resize-handle" aria-label="ガラスカードの大きさを変更" title="ドラッグで大きさ変更"></div>
 </div>
+<div id="player-error" role="status" aria-live="polite"></div>
 <div id="resize-badge" aria-hidden="true"></div>
 <div id="settings-panel">
   <div id="settings-card">
@@ -607,6 +619,28 @@
   var playerError = false;
   var playlistErrorStreak = 0; // 連続エラー曲数（上限で停止し無限スキップ防止）
   var playlistSkipTimer = null;
+  var singleErrorRetries = 0; // 単体動画エラー時の再試行回数（上限3）
+  var singleRetryTimer = null;
+  function playerErrorText(code) {
+    var reasons = {
+      2: "パラメータ不正", 5: "HTML5プレイヤーエラー",
+      100: "動画が見つからない／非公開",
+      101: "埋め込み再生が許可されていない動画",
+      150: "埋め込み再生が許可されていない動画",
+      153: "リファラー不足で埋め込みを拒否された"
+    };
+    return "再生エラー " + code + (reasons[code] ? "（" + reasons[code] + "）" : "");
+  }
+  function showPlayerError(code, action) {
+    var el = document.getElementById("player-error");
+    if (!el) return;
+    el.textContent = playerErrorText(code) + (action ? " — " + action : "");
+    el.classList.add("show");
+  }
+  function hidePlayerError() {
+    var el = document.getElementById("player-error");
+    if (el) el.classList.remove("show");
+  }
   // 復旧用: 未確定が続いている開始時刻と、最後に再読み込みした時刻。
   // 長尺ライブで duration の報告値が変わると knownDurations と食い違い続け、
   // 黒画面のまま戻れなくなるため、時間経過で確定・再読み込みへ倒す。
@@ -702,6 +736,7 @@
     lastProgressAt = 0;
     freezeStage = 0;
     unconfirmedSince = Date.now();
+    hidePlayerError();
     setAdMode(true);
     forceMute();
     applyCaptionsSoon();
@@ -890,6 +925,8 @@
     if (result === "confirmed") {
       playerError = false;
       playlistErrorStreak = 0;
+      singleErrorRetries = 0;
+      hidePlayerError();
       unconfirmedSince = 0;
       var wasConfirmed = contentConfirmed && confirmedContentId === cur;
       contentConfirmed = true;
@@ -968,25 +1005,54 @@
   document.head.appendChild(tag);
 
   window.onYouTubeIframeAPIReady = function () {
+    // iOSホーム画面PWAではリファラーが送られず、YouTube埋め込みが
+    // エラー153（HTTPリファラー不足）で拒否されることがある。
+    // YT.Playerにdivを渡すとiframeはAPI側で生成され referrerpolicy を
+    // 指定できないため、referrerpolicy付きiframeを自前で作って渡す。
+    // あわせて origin / widget_referrer を明示して埋め込み元を伝える。
+    var origin = (location.protocol === "http:" || location.protocol === "https:")
+      ? location.origin : "";
+    var vars = {
+      autoplay: 1,
+      mute: 1,               // iOSではミュート開始でないと自動再生できない
+      controls: 0,
+      loop: 1,
+      playlist: videoId,     // ループにはplaylist指定が必要
+      playsinline: 1,        // iOSでインライン再生
+      rel: 0,
+      modestbranding: 1,
+      iv_load_policy: 3,
+      cc_load_policy: captionsWanted() ? 1 : 0,
+      fs: 0,
+      disablekb: 1,
+      enablejsapi: 1
+    };
+    if (origin) {
+      vars.origin = origin;
+      vars.widget_referrer = location.href;
+    }
+    var qs = Object.keys(vars).map(function (k) {
+      return encodeURIComponent(k) + "=" + encodeURIComponent(vars[k]);
+    }).join("&");
+    var frame = document.createElement("iframe");
+    frame.id = "player";
+    frame.src = "https://www.youtube.com/embed/" + encodeURIComponent(videoId) + "?" + qs;
+    frame.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+    frame.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture");
+    frame.setAttribute("allowfullscreen", "");
+    frame.title = "YouTube";
+    var holder = document.getElementById("player");
+    if (holder && holder.parentNode) holder.parentNode.replaceChild(frame, holder);
     player = new YT.Player("player", {
       videoId: videoId,
-      playerVars: {
-        autoplay: 1,
-        mute: 1,               // iOSではミュート開始でないと自動再生できない
-        controls: 0,
-        loop: 1,
-        playlist: videoId,     // ループにはplaylist指定が必要
-        playsinline: 1,        // iOSでインライン再生
-        rel: 0,
-        modestbranding: 1,
-        iv_load_policy: 3,
-        cc_load_policy: captionsWanted() ? 1 : 0,
-        fs: 0,
-        disablekb: 1
-      },
+      playerVars: vars,
       events: {
         onReady: function (e) {
           window.__playerReady = true; // 遠隔同期の適用可否判定用
+          try {
+            var f = (typeof e.target.getIframe === "function") ? e.target.getIframe() : null;
+            if (f) f.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+          } catch (err) {}
           e.target.mute();
           try { if (typeof settings !== "undefined" && settings) e.target.setVolume(settings.volume); } catch (err) {}
           applyCaptionsSoon(e.target);
@@ -1032,11 +1098,13 @@
           scheduleAdCheck(0);
         },
         onError: function (e) {
-          // 再生不可（101/150=埋め込み禁止、100=削除/非公開 等）。
-          // 音楽リストでは埋め込み禁止曲が混ざるのが普通なので、
-          // 再生リスト中はエラー画面で止めず次曲へ自動スキップする。
-          // 連続20曲（またはリスト全曲）エラーなら全滅とみなして止め、
-          // エラー画面を見せる（無限スキップ防止）。
+          // 再生不可（101/150=埋め込み禁止、100=削除/非公開、
+          // 153=リファラー不足で埋め込み拒否 等）。
+          // 黒画面のまま理由不明にならないよう、エラー内容を小さく表示する。
+          // 再生リスト中は次曲へ自動スキップ（153は全曲で起きる可能性が
+          // 高いので3曲で打ち切り）。連続上限で全滅とみなして止める。
+          // 単体動画は最大3回まで再読み込みで再試行する。
+          var code = (e && e.data != null) ? e.data : "?";
           forceMute();
           if (expectedPlaylistId && player) {
             playlistErrorStreak++;
@@ -1044,9 +1112,12 @@
             try { ids = player.getPlaylist(); } catch (err) {}
             try { idx = player.getPlaylistIndex(); } catch (err) {}
             var limit = (ids && ids.length) ? Math.min(20, ids.length) : 20;
+            if (code === 153) limit = Math.min(limit, 3);
             if (playlistErrorStreak < limit) {
               var listId = expectedPlaylistId;
               beginContentWait(null, listId);
+              showPlayerError(code, "次の曲へスキップします（" +
+                playlistErrorStreak + "曲連続エラー）");
               if (playlistSkipTimer) clearTimeout(playlistSkipTimer);
               playlistSkipTimer = setTimeout(function () {
                 if (expectedPlaylistId !== listId) return;
@@ -1062,6 +1133,23 @@
               }, 800);
               return;
             }
+            showPlayerError(code, code === 153
+              ? "リファラーが届いていない可能性があります。アプリを再起動してください"
+              : playlistErrorStreak + "曲連続で再生できなかったため停止しました");
+          } else if (player && singleErrorRetries < 3) {
+            singleErrorRetries++;
+            var retryNo = singleErrorRetries;
+            showPlayerError(code, "再試行します（" + retryNo + "/3）");
+            if (singleRetryTimer) clearTimeout(singleRetryTimer);
+            singleRetryTimer = setTimeout(function () {
+              if (expectedPlaylistId) return;
+              var keep = singleErrorRetries;
+              reloadCurrentSource();
+              singleErrorRetries = keep; // beginContentWait経由でも回数を維持
+              showPlayerError(code, "再試行中（" + retryNo + "/3）");
+            }, 3000);
+          } else {
+            showPlayerError(code, "再試行しても再生できませんでした。別の動画を選んでください");
           }
           playerError = true;
           contentConfirmed = false;
