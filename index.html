@@ -60,6 +60,16 @@
   /* 時計は直接ドラッグで移動できる */
   #time, #date, #weather {
     pointer-events: auto; touch-action: none; cursor: grab;
+    -webkit-touch-callout: none;
+  }
+  #clock-box.resize-mode #time { outline: 2px dashed rgba(255,255,255,0.75); outline-offset: 10px; border-radius: 12px; }
+  #resize-badge {
+    position: fixed; top: calc(14px + env(safe-area-inset-top)); left: 50%;
+    transform: translateX(-50%); z-index: 30; display: none;
+    padding: 8px 16px; border-radius: 999px; color: #fff; font-size: 15px; font-weight: 600;
+    background: rgba(20,20,28,0.72); border: 1px solid rgba(255,255,255,0.4);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    pointer-events: none; white-space: nowrap;
   }
   #clock-box.dragging #time, #clock-box.dragging #date,
   #clock-box.dragging #weather { cursor: grabbing; }
@@ -230,13 +240,16 @@
     backdrop-filter: blur(18px) saturate(1.5);
     transition: opacity 0.4s ease, background 0.8s ease, box-shadow 0.8s ease;
     pointer-events: auto; touch-action: none; cursor: grab;
+    -webkit-touch-callout: none;
     transform-origin: 0 100%;
   }
   #player-ui.dragging { cursor: grabbing; }
+  #player-ui.resize-mode { outline: 2px dashed rgba(255,255,255,0.85); outline-offset: 4px; }
   #player-resize-handle {
-    position: absolute; top: -6px; right: -6px; width: 34px; height: 34px;
+    position: absolute; top: -16px; right: -16px; width: 52px; height: 52px;
     border-radius: 50%; cursor: nesw-resize; touch-action: none; z-index: 3;
-    background: radial-gradient(circle at center, rgba(255,255,255,0.95) 0 5px, rgba(255,255,255,0.25) 6px 10px, transparent 11px);
+    -webkit-touch-callout: none;
+    background: radial-gradient(circle at center, rgba(255,255,255,0.98) 0 7px, rgba(255,255,255,0.45) 8px 13px, rgba(255,255,255,0.14) 14px 20px, transparent 21px);
   }
   #player-thumb { -webkit-user-drag: none; user-select: none; }
   /* 広告・未確定中は時計のみ表示（fail-closed）に合わせて隠す */
@@ -389,6 +402,7 @@
   </div>
   <div id="player-resize-handle" aria-label="ガラスカードの大きさを変更" title="ドラッグで大きさ変更"></div>
 </div>
+<div id="resize-badge" aria-hidden="true"></div>
 <div id="settings-panel">
   <div id="settings-card">
     <div id="settings-head"><h2>設定</h2><button id="preview-hold" type="button">長押しで全体表示</button></div>
@@ -402,7 +416,7 @@
     <div class="row"><label>ガラスカード位置（横）</label><input type="range" id="set-playerx" min="-2" max="70" step="1"><span class="val" id="val-playerx"></span></div>
     <div class="row"><label>ガラスカード位置（縦）</label><input type="range" id="set-playery" min="-70" max="2" step="1"><span class="val" id="val-playery"></span></div>
     <div class="row"><label>ガラスカードの大きさ（%）</label><input type="number" class="num-input" id="set-playersize" step="5" inputmode="decimal"><span class="val" id="val-playersize"></span></div>
-    <div class="note">再生UIは左下のガラスカードです。カードの表示は「ボタンを自動で隠す」とは別で、「再生UIを表示」と「ガラスカードは常に表示する」の2設定だけで決まります。常時表示がOFFのときはカード専用のタイマーで4秒後に自動で消え、画面タップで再表示します。広告・未確定中はどちらでも隠れます。時計とガラスカードは直接ドラッグして位置を動かせ、ピンチ（2本指）で大きさも変えられます。ガラスカードは右上の丸をドラッグしても大きさを変えられます。文字サイズとガラスカードの大きさに下限・上限はありません（数値入力可）。ボタンと再生バーは通常どおり操作できます。</div>
+    <div class="note">再生UIは左下のガラスカードです。カードの表示は「ボタンを自動で隠す」とは別で、「再生UIを表示」と「ガラスカードは常に表示する」の2設定だけで決まります。常時表示がOFFのときはカード専用のタイマーで4秒後に自動で消え、画面タップで再表示します。広告・未確定中はどちらでも隠れます。時計とガラスカードは直接ドラッグして位置を動かせ、ピンチ（2本指）で大きさも変えられます。1本指の場合は、時計やカードを長押ししてから上下にドラッグすると大きさが変わります。ガラスカードは右上の丸をドラッグしても大きさを変えられます。文字サイズとガラスカードの大きさに下限・上限はありません（数値入力可）。ボタンと再生バーは通常どおり操作できます。</div>
     <div class="group-head">時計プリセット</div>
     <div id="preset-list"></div>
     <button id="add-preset" type="button">＋ プリセットを追加</button>
@@ -1721,6 +1735,74 @@
     scheduleAutoHide();
   });
 
+
+  // リサイズ表示バッジ
+  var resizeBadgeEl = document.getElementById("resize-badge");
+  function showResizeBadge(text) {
+    if (!resizeBadgeEl) return;
+    resizeBadgeEl.textContent = text;
+    resizeBadgeEl.style.display = "block";
+  }
+  function hideResizeBadge() {
+    if (resizeBadgeEl) resizeBadgeEl.style.display = "none";
+  }
+  // iOS Safariのページズーム用ジェスチャがピンチを横取りしないようにする
+  ["gesturestart", "gesturechange", "gestureend"].forEach(function (type) {
+    document.addEventListener(type, function (e) { e.preventDefault(); }, { passive: false });
+  });
+  document.addEventListener("contextmenu", function (e) {
+    if (e.target.closest && e.target.closest("#time, #date, #weather, #player-ui")) e.preventDefault();
+  });
+  // 2本指ピンチ（Touch Events版）: 1本目が時計／カードに触れていれば、
+  // 2本目が要素の外でもピンチとして扱う（iPhoneで文字の外に指が外れても効く）。
+  var touchPinchTarget = null, touchPinchStartDist = 0, touchPinchStartSize = 100;
+  function touchDist(e) {
+    var a = e.touches[0], b = e.touches[1];
+    return Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY));
+  }
+  document.addEventListener("touchstart", function (e) {
+    if (e.touches.length !== 2 || touchPinchTarget) return;
+    var target = e.touches[0].target;
+    var kind = null;
+    if (target.closest && target.closest("#player-ui")) kind = "card";
+    else if (target.closest && target.closest("#time, #date, #weather")) kind = "clock";
+    if (!kind) return;
+    touchPinchTarget = kind;
+    touchPinchStartDist = touchDist(e);
+    touchPinchStartSize = kind === "card" ? (settings.playerSize || 100) : (settings.size || 100);
+    e.preventDefault();
+  }, { passive: false });
+  document.addEventListener("touchmove", function (e) {
+    if (!touchPinchTarget || e.touches.length < 2) return;
+    e.preventDefault();
+    var v = touchPinchStartSize * touchDist(e) / touchPinchStartDist;
+    if (!isFinite(v) || v <= 0) return;
+    v = Math.round(v * 10) / 10;
+    if (touchPinchTarget === "card") {
+      settings.playerSize = v;
+      applyCardPosition();
+      document.getElementById("set-playersize").value = v;
+      document.getElementById("val-playersize").textContent = v + "%";
+      showResizeBadge("カードサイズ " + v + "%");
+    } else {
+      settings.size = v;
+      applySettings();
+      document.getElementById("set-size").value = v;
+      document.getElementById("val-size").textContent = v + "%";
+      showResizeBadge("時計サイズ " + v + "%");
+    }
+  }, { passive: false });
+  function endTouchPinch(e) {
+    if (!touchPinchTarget || e.touches.length >= 2) return;
+    touchPinchTarget = null;
+    hideResizeBadge();
+    suppressClickUntil = Date.now() + 350;
+    saveSettings();
+    scheduleCardAutoHide(false);
+  }
+  document.addEventListener("touchend", endTouchPinch, { passive: false });
+  document.addEventListener("touchcancel", endTouchPinch, { passive: false });
+
   // 時計を直接ドラッグして移動（タッチ・マウス両対応）。
   // 位置は posX(vw)/posY(vh) に保存し、設定スライダーと連動する。
   // 6px未満の動きはタップとして扱い、再表示等の通常動作を妨げない。
@@ -1733,6 +1815,7 @@
     var startX = 0, startY = 0, startPosX = 0, startPosY = 0;
     var dragId = null, moved = false, pinching = false;
     var pinchStartDist = 0, pinchStartSize = 100;
+    var longTimer = null, resizeMode = false, resizeStartY = 0, resizeStartSize = 100;
     function pointerList() {
       return Object.keys(pointers).map(function (k) { return pointers[k]; });
     }
@@ -1756,11 +1839,35 @@
           startX = e.clientX; startY = e.clientY;
           startPosX = settings.posX || 0; startPosY = settings.posY || 0;
           moved = false;
+          // 長押し（550ms）でリサイズモード: そのまま上下ドラッグで大きさ変更
+          var myId = e.pointerId;
+          if (longTimer) clearTimeout(longTimer);
+          longTimer = setTimeout(function () {
+            if (dragId !== myId || moved || !pointers[myId]) return;
+            resizeMode = true; moved = true; draggingClock = true;
+            resizeStartY = pointers[myId].y;
+            resizeStartSize = settings.size || 100;
+            clockBox.classList.add("dragging");
+            clockBox.classList.add("resize-mode");
+            showResizeBadge("時計サイズ " + resizeStartSize + "%（上下ドラッグ）");
+            if (navigator.vibrate) { try { navigator.vibrate(15); } catch (err) {} }
+          }, 550);
         }
       });
       handle.addEventListener("pointermove", function (e) {
         if (!pointers[e.pointerId]) return;
         pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+        if (touchPinchTarget) return; // Touch Events側のピンチに任せる
+        if (resizeMode && e.pointerId === dragId) {
+          var rv = resizeStartSize * Math.exp(-(e.clientY - resizeStartY) * 0.005);
+          if (isFinite(rv) && rv > 0) {
+            settings.size = Math.round(rv * 10) / 10;
+            applySettings(); syncSizeUi();
+            showResizeBadge("時計サイズ " + settings.size + "%（上下ドラッグ）");
+          }
+          e.preventDefault();
+          return;
+        }
         var list = pointerList();
         if (pinching && list.length >= 2) {
           var dist = Math.max(1, Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y));
@@ -1775,6 +1882,7 @@
         if (dragId === null || e.pointerId !== dragId) return;
         var dx = e.clientX - startX, dy = e.clientY - startY;
         if (!moved && Math.hypot(dx, dy) < 6) return;
+        if (longTimer) { clearTimeout(longTimer); longTimer = null; }
         moved = true;
         draggingClock = true;
         clockBox.classList.add("dragging");
@@ -1790,6 +1898,12 @@
       });
       function endClockPointer(e) {
         if (!pointers[e.pointerId]) return;
+        if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+        if (resizeMode && e.pointerId === dragId) {
+          resizeMode = false;
+          clockBox.classList.remove("resize-mode");
+          hideResizeBadge();
+        }
         delete pointers[e.pointerId];
         if (pointerList().length < 2) pinching = false;
         if (e.pointerId === dragId) dragId = null;
@@ -2297,6 +2411,7 @@
     var startX = 0, startY = 0, startPlayerX = 0, startPlayerY = 0;
     var dragId = null, moved = false, pinching = false;
     var pinchStartDist = 0, pinchStartSize = 100;
+    var longTimer = null, resizeMode = false, resizeStartY = 0, resizeStartSize = 100;
     function pointerList() {
       return Object.keys(pointers).map(function (k) { return pointers[k]; });
     }
@@ -2326,11 +2441,33 @@
         startPlayerX = settings.playerX || 0;
         startPlayerY = settings.playerY || 0;
         moved = false;
+        // 長押し（550ms）でリサイズモード: そのまま上下ドラッグで大きさ変更
+        var myId = e.pointerId;
+        if (longTimer) clearTimeout(longTimer);
+        longTimer = setTimeout(function () {
+          if (dragId !== myId || moved || !pointers[myId]) return;
+          resizeMode = true; moved = true; draggingCard = true;
+          resizeStartY = pointers[myId].y;
+          resizeStartSize = settings.playerSize || 100;
+          playerUiEl.classList.add("dragging");
+          playerUiEl.classList.add("resize-mode");
+          if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+          showCard();
+          showResizeBadge("カードサイズ " + resizeStartSize + "%（上下ドラッグ）");
+          if (navigator.vibrate) { try { navigator.vibrate(15); } catch (err) {} }
+        }, 550);
       }
     });
     playerUiEl.addEventListener("pointermove", function (e) {
       if (!pointers[e.pointerId]) return;
       pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (touchPinchTarget) return; // Touch Events側のピンチに任せる
+      if (resizeMode && e.pointerId === dragId) {
+        setCardSize(resizeStartSize * Math.exp(-(e.clientY - resizeStartY) * 0.005));
+        showResizeBadge("カードサイズ " + settings.playerSize + "%（上下ドラッグ）");
+        e.preventDefault();
+        return;
+      }
       var list = pointerList();
       if (pinching && list.length >= 2) {
         var dist = Math.max(1, Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y));
@@ -2341,6 +2478,7 @@
       if (dragId === null || e.pointerId !== dragId) return;
       var dx = e.clientX - startX, dy = e.clientY - startY;
       if (!moved && Math.hypot(dx, dy) < 6) return;
+      if (longTimer) { clearTimeout(longTimer); longTimer = null; }
       moved = true;
       draggingCard = true;
       playerUiEl.classList.add("dragging");
@@ -2364,6 +2502,12 @@
     });
     function endCardPointer(e) {
       if (!pointers[e.pointerId]) return;
+      if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+      if (resizeMode && e.pointerId === dragId) {
+        resizeMode = false;
+        playerUiEl.classList.remove("resize-mode");
+        hideResizeBadge();
+      }
       delete pointers[e.pointerId];
       if (pointerList().length < 2) pinching = false;
       if (e.pointerId === dragId) dragId = null;
