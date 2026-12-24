@@ -619,6 +619,8 @@
   var playerError = false;
   var playlistErrorStreak = 0; // 連続エラー曲数（上限で停止し無限スキップ防止）
   var playlistSkipTimer = null;
+  var playlistSkipToken = 0; // スキップ検証タイマーの世代（新しいエラー/切替で無効化）
+  var lastKnownPlaylistIndex = -1; // getPlaylistIndexが取れない時の次曲計算用
   var singleErrorRetries = 0; // 単体動画エラー時の再試行回数（上限3）
   var singleRetryTimer = null;
   function playerErrorText(code) {
@@ -760,6 +762,8 @@
     unconfirmedSince = Date.now();
     resetUnconfTracking();
     playlistRecoveryStage = 0;
+    playlistSkipToken++; // 進行中のスキップ検証を無効化（onErrorはこの後に新規発行）
+    if (!expListId) lastKnownPlaylistIndex = -1;
     hidePlayerError();
     setAdMode(true);
     forceMute();
@@ -771,6 +775,7 @@
   // 音は本編確定まで forceMute / maybeUnmute のfail-closedを維持する。
   function startPlaylist(listId, index) {
     if (!player || typeof player.loadPlaylist !== "function") return;
+    lastKnownPlaylistIndex = index >= 0 ? index : 0;
     forceMute();
     try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
     try { if (typeof player.setShuffle === "function") player.setShuffle(false); } catch (e) {}
@@ -779,7 +784,7 @@
         index: index >= 0 ? index : 0, startSeconds: 0 });
     } catch (e) {}
     forceMute();
-    [600, 1800].forEach(function (ms) {
+    [400, 1200].forEach(function (ms) {
       setTimeout(function () {
         if (!player || expectedPlaylistId !== listId) return;
         try {
@@ -790,6 +795,67 @@
         scheduleAdCheck(0);
       }, ms);
     });
+  }
+  // エラー曲から確実に次曲へ進む。nextVideo() はエラー状態だと
+  // 効かないことがある（エラー150のまま止まる）ため、indexを明示して
+  // playVideoAt し、1秒後に曲が変わっていなければ loadPlaylist の
+  // index指定で読み直す。それでも同じ曲なら次のindexへ段階的に進める。
+  // indexが取れない場合は直近に分かっていたindex、それも無ければ
+  // 連続エラー数（開始曲からのオフセット）から次indexを推定する。
+  function advancePlaylist(listId, fromIdx, ids, fromVideoId) {
+    if (!player || expectedPlaylistId !== listId) return -1;
+    var base = (typeof fromIdx === "number" && fromIdx >= 0) ? fromIdx
+      : lastKnownPlaylistIndex;
+    var nextIdx = base >= 0 ? base + 1 : Math.max(1, playlistErrorStreak);
+    if (ids && ids.length) nextIdx %= ids.length;
+    var token = ++playlistSkipToken;
+    var attempt = 0;
+    var waitedEmpty = false;
+    function verify() {
+      if (expectedPlaylistId !== listId || playlistSkipToken !== token) return;
+      if (contentConfirmed && confirmedContentId &&
+          confirmedContentId !== fromVideoId) return;
+      var curId = "", curIdx = -1;
+      try { curId = (player.getVideoData() || {}).video_id || ""; } catch (e) {}
+      try { curIdx = player.getPlaylistIndex(); } catch (e) {}
+      if (curIdx >= 0) lastKnownPlaylistIndex = curIdx;
+      var moved = curIdx === nextIdx ||
+        (curId && fromVideoId && curId !== fromVideoId) ||
+        (curId && ids && ids[nextIdx] === curId);
+      if (moved) return;
+      if (!curId && !waitedEmpty) { // 遷移中の可能性: 1回だけ待つ
+        waitedEmpty = true;
+        setTimeout(verify, 1000);
+        return;
+      }
+      attempt++;
+      if (attempt === 1) {
+        // playVideoAtが効かなかった: 明示indexでリストを読み直す
+        startPlaylist(listId, nextIdx);
+        setTimeout(verify, 1200);
+      } else if (attempt <= 3) {
+        // それでも同じ曲: さらに次のindexへ進める
+        nextIdx++;
+        if (ids && ids.length) nextIdx %= ids.length;
+        startPlaylist(listId, nextIdx);
+        setTimeout(verify, 1200);
+      }
+      // ここまで進まなければ段階的復旧（maybeRecoverPlaylist）に任せる
+    }
+    lastKnownPlaylistIndex = nextIdx;
+    forceMute();
+    var usedPlayAt = false;
+    if (typeof player.playVideoAt === "function") {
+      try { player.playVideoAt(nextIdx); usedPlayAt = true; } catch (e) {}
+    }
+    if (!usedPlayAt) {
+      attempt = 1; // 読み直し済み扱い: 次の検証失敗でさらに次indexへ
+      startPlaylist(listId, nextIdx);
+    }
+    forceMute();
+    scheduleAdCheck(0);
+    setTimeout(verify, 1000);
+    return nextIdx;
   }
   function scheduleAdCheck(delay) {
     if (adCheckTimer) clearTimeout(adCheckTimer);
@@ -966,6 +1032,7 @@
         if (expectedPlaylistId) {
           if (typeof player.getPlaylist === "function") playlistIds = player.getPlaylist();
           if (typeof player.getPlaylistIndex === "function") playlistIndex = player.getPlaylistIndex();
+          if (playlistIndex >= 0) lastKnownPlaylistIndex = playlistIndex;
         }
         // 未確定中の再生進行を測る（同じIDで位置がどれだけ進んだか）
         if (cur && cur === unconfCur) {
@@ -1090,21 +1157,12 @@
         // しれない）には割り込まない
         if (state !== 1 && typeof player.playVideo === "function") player.playVideo();
       } else if (stage === 2 || stage % 2 === 0) {
-        // 次曲へ。indexが取れれば明示指定、取れなければ nextVideo、
-        // それも無ければ段数番目の曲から読み直す
+        // 次曲へ。nextVideo任せにせず明示indexで送り、進まなければ
+        // loadPlaylist(index指定)で読み直す（advancePlaylist参照）
         resetUnconfTracking();
-        if (idx >= 0 && ids && ids.length) startPlaylist(listId, (idx + 1) % ids.length);
-        else if (typeof player.nextVideo === "function") {
-          player.nextVideo();
-          setTimeout(function () {
-            if (expectedPlaylistId !== listId) return;
-            try {
-              var st = player.getPlayerState();
-              if (st === -1 || st === 5 || st === 2) player.playVideo();
-            } catch (e) {}
-            forceMute();
-          }, 800);
-        } else startPlaylist(listId, stage - 1);
+        var curVid = "";
+        try { curVid = (player.getVideoData() || {}).video_id || ""; } catch (e) {}
+        advancePlaylist(listId, idx, ids, curVid);
       } else {
         // リスト自体を読み直す（現在曲が分かればそこから）
         resetUnconfTracking();
@@ -1129,9 +1187,10 @@
     try {
       if (expListId) {
         // 5分止まっていた曲は埋め込み禁止等の可能性が高いので次曲から再開
-        var curIdx = -1;
+        var curIdx = -1, curVid2 = "";
         try { curIdx = player.getPlaylistIndex(); } catch (e2) {}
-        startPlaylist(expListId, curIdx >= 0 ? curIdx + 1 : 0);
+        try { curVid2 = (player.getVideoData() || {}).video_id || ""; } catch (e2) {}
+        advancePlaylist(expListId, curIdx, null, curVid2);
       } else if (expId && typeof player.loadVideoById === "function") {
         player.loadVideoById({ videoId: expId });
       } else if (typeof player.playVideo === "function") {
@@ -1262,24 +1321,22 @@
             if (code === 153) limit = Math.min(limit, 3);
             if (playlistErrorStreak < limit) {
               var listId = expectedPlaylistId;
+              var fromVideoId = "";
+              try { fromVideoId = (player.getVideoData() || {}).video_id || ""; } catch (err) {}
+              if (idx >= 0) lastKnownPlaylistIndex = idx;
               beginContentWait(null, listId);
               showPlayerError(code, "次の曲へスキップします（" +
                 playlistErrorStreak + "曲連続エラー）");
               if (playlistSkipTimer) clearTimeout(playlistSkipTimer);
+              // 250msで明示index指定の次曲送りへ（advancePlaylistが
+              // playVideoAt→検証→loadPlaylist読み直しまで面倒を見る）
               playlistSkipTimer = setTimeout(function () {
-                if (expectedPlaylistId !== listId) return;
-                if (idx >= 0 && ids && ids.length) {
-                  startPlaylist(listId, (idx + 1) % ids.length);
-                } else if (typeof player.nextVideo === "function") {
-                  try { player.nextVideo(); } catch (err) {}
-                  forceMute();
-                  scheduleAdCheck(0);
-                } else {
-                  startPlaylist(listId, 0);
-                }
-              }, 800);
+                advancePlaylist(listId, idx, ids, fromVideoId);
+              }, 250);
               return;
             }
+            playlistSkipToken++; // 上限到達: 進行中のスキップ検証も止める
+            if (playlistSkipTimer) clearTimeout(playlistSkipTimer);
             showPlayerError(code, code === 153
               ? "リファラーが届いていない可能性があります。アプリを再起動してください"
               : playlistErrorStreak + "曲連続で再生できなかったため停止しました");
@@ -2779,8 +2836,12 @@
     scheduleAdCheck(0);
   });
   pcNextBtn.addEventListener("click", function () {
-    if (!expectedPlaylistId || !player || typeof player.nextVideo !== "function") return;
-    try { player.nextVideo(); } catch (e) {}
+    if (!expectedPlaylistId || !player) return;
+    var ids = null, idx = -1, curVid = "";
+    try { ids = player.getPlaylist(); } catch (e) {}
+    try { idx = player.getPlaylistIndex(); } catch (e) {}
+    try { curVid = (player.getVideoData() || {}).video_id || ""; } catch (e) {}
+    advancePlaylist(expectedPlaylistId, idx, ids, curVid);
     freezeStage = 0;
     scheduleAdCheck(0);
   });
