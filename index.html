@@ -203,6 +203,131 @@
     width: 40px; height: 36px; border-radius: 9px; border: 0; flex: none;
     background: rgba(255,255,255,0.16); color: #fff; font-size: 14px; cursor: pointer;
   }
+  /* 再生UI: 左下のガラスカード。色はサムネイルから抽出してCSS変数で反映 */
+  #player-ui {
+    --player-accent: 74, 125, 255;
+    --player-accent2: 155, 92, 255;
+    position: fixed; z-index: 9;
+    left: calc(16px + env(safe-area-inset-left));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    width: min(300px, calc(100vw - 32px));
+    padding: 12px; border-radius: 24px; color: #fff;
+    background:
+      linear-gradient(160deg, rgba(var(--player-accent), 0.42), rgba(var(--player-accent2), 0.28) 70%),
+      rgba(255,255,255,0.10);
+    border: 1px solid rgba(255,255,255,0.38);
+    box-shadow: 0 18px 44px rgba(0,0,0,0.38),
+      inset 0 1px 0 rgba(255,255,255,0.45),
+      0 0 34px rgba(var(--player-accent), 0.35);
+    -webkit-backdrop-filter: blur(18px) saturate(1.5);
+    backdrop-filter: blur(18px) saturate(1.5);
+    transition: opacity 0.4s ease, background 0.8s ease, box-shadow 0.8s ease;
+    pointer-events: auto; touch-action: manipulation;
+  }
+  /* 広告・未確定中は時計のみ表示（fail-closed）に合わせて隠す */
+  body.ad-mode #player-ui {
+    opacity: 0 !important; visibility: hidden; pointer-events: none !important;
+  }
+  #player-thumb-wrap {
+    position: relative; border-radius: 16px; overflow: hidden;
+    aspect-ratio: 16 / 9; background: rgba(0,0,0,0.35);
+    border: 1px solid rgba(255,255,255,0.25);
+  }
+  #player-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #player-live {
+    position: absolute; top: 8px; left: 8px; display: none;
+    padding: 2px 8px; border-radius: 999px;
+    background: rgba(230, 0, 40, 0.88); color: #fff;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  }
+  #player-title {
+    margin-top: 10px; font-size: 15px; font-weight: 600; line-height: 1.35;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; text-shadow: 0 1px 8px rgba(0,0,0,0.35);
+  }
+  #player-author {
+    margin-top: 2px; font-size: 12px; opacity: 0.82;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  /* 疑似オーディオビジュアライザー（再生中だけ動く） */
+  #player-visualizer {
+    display: flex; align-items: flex-end; gap: 3px;
+    height: 26px; margin-top: 10px; padding: 0 2px;
+  }
+  #player-visualizer span {
+    flex: 1; min-height: 3px; border-radius: 2px;
+    background: linear-gradient(to top,
+      rgba(var(--player-accent), 0.95), rgba(255,255,255,0.95));
+    height: 18%;
+    animation: player-bar 0.9s ease-in-out infinite alternate;
+    animation-play-state: paused;
+  }
+  #player-ui.playing #player-visualizer span { animation-play-state: running; }
+  @keyframes player-bar {
+    from { height: 12%; }
+    to { height: var(--bar-h, 80%); }
+  }
+  #player-progress {
+    position: relative; height: 14px; margin-top: 6px; cursor: pointer;
+    display: flex; align-items: center;
+  }
+  #player-progress-track {
+    position: relative; width: 100%; height: 4px; border-radius: 2px;
+    background: rgba(255,255,255,0.32); overflow: visible;
+  }
+  #player-progress-fill {
+    position: absolute; left: 0; top: 0; height: 100%; width: 0%;
+    border-radius: 2px; background: #fff;
+    box-shadow: 0 0 8px rgba(var(--player-accent), 0.9);
+  }
+  #player-progress-fill::after {
+    content: ""; position: absolute; right: -5px; top: 50%;
+    width: 10px; height: 10px; border-radius: 50%; background: #fff;
+    transform: translateY(-50%);
+    box-shadow: 0 1px 6px rgba(0,0,0,0.4);
+  }
+  #player-times {
+    display: flex; justify-content: space-between;
+    font-size: 11px; opacity: 0.85; font-variant-numeric: tabular-nums;
+  }
+  #player-controls {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 8px;
+  }
+  #player-controls .pc-group { display: flex; align-items: center; gap: 10px; }
+  #player-controls button {
+    width: 40px; height: 40px; border-radius: 50%; flex: none;
+    border: 1px solid rgba(255,255,255,0.35);
+    background: rgba(255,255,255,0.14); color: #fff; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: auto; touch-action: manipulation;
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  }
+  #player-controls button:active { background: rgba(255,255,255,0.32); }
+  #player-controls button:disabled { opacity: 0.35; cursor: default; }
+  #player-controls button svg { width: 18px; height: 18px; fill: currentColor; }
+  #pc-playpause {
+    width: 54px !important; height: 54px !important;
+    background: rgba(255,255,255,0.92) !important; color: #111 !important;
+    border-color: rgba(255,255,255,0.9) !important;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.30),
+      0 0 22px rgba(var(--player-accent), 0.55);
+  }
+  #pc-playpause svg { width: 24px; height: 24px; }
+  #pc-playpause .icon-pause { display: none; }
+  #player-ui.playing #pc-playpause .icon-pause { display: block; }
+  #player-ui.playing #pc-playpause .icon-play { display: none; }
+  #pc-mute .icon-muted { display: none; }
+  #player-ui.muted #pc-mute .icon-muted { display: block; }
+  #player-ui.muted #pc-mute .icon-sound { display: none; }
+  /* 横向きで高さが低い端末ではカードを少し小さく */
+  @media (orientation: landscape) and (max-height: 500px) {
+    #player-ui { width: min(252px, calc(100vw - 32px)); padding: 10px; border-radius: 20px; }
+    #player-visualizer { height: 18px; margin-top: 7px; }
+    #player-title { font-size: 13px; margin-top: 8px; }
+    #pc-playpause { width: 46px !important; height: 46px !important; }
+    #player-controls button { width: 36px; height: 36px; }
+  }
 </style>
 </head>
 <body>
@@ -214,6 +339,40 @@
   <div id="date"></div>
   <div id="weather"></div>
 </div>
+<div id="player-ui" aria-label="再生UI">
+  <div id="player-thumb-wrap">
+    <img id="player-thumb" alt="">
+    <span id="player-live">LIVE</span>
+  </div>
+  <div id="player-title">読み込み中…</div>
+  <div id="player-author"></div>
+  <div id="player-visualizer" aria-hidden="true"></div>
+  <div id="player-progress" aria-label="再生位置">
+    <div id="player-progress-track"><div id="player-progress-fill"></div></div>
+  </div>
+  <div id="player-times"><span id="player-time-cur">0:00</span><span id="player-time-dur">0:00</span></div>
+  <div id="player-controls">
+    <button id="pc-reload" type="button" aria-label="再読み込み" title="再読み込み">
+      <svg viewBox="0 0 24 24"><path d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08a6 6 0 1 1-1.41-6.24L13 11h7V4z"/></svg>
+    </button>
+    <div class="pc-group">
+      <button id="pc-prev" type="button" aria-label="前の動画" title="前の動画">
+        <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+      </button>
+      <button id="pc-playpause" type="button" aria-label="再生 / 一時停止" title="再生 / 一時停止">
+        <svg class="icon-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        <svg class="icon-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+      </button>
+      <button id="pc-next" type="button" aria-label="次の動画" title="次の動画">
+        <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+      </button>
+    </div>
+    <button id="pc-mute" type="button" aria-label="音声切り替え" title="音声切り替え">
+      <svg class="icon-sound" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>
+      <svg class="icon-muted" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4L13.8 12l-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></svg>
+    </button>
+  </div>
+</div>
 <div id="settings-panel">
   <div id="settings-card">
     <div id="settings-head"><h2>設定</h2><button id="preview-hold" type="button">長押しで全体表示</button></div>
@@ -222,6 +381,8 @@
     <div class="note">動画の切り替えはこのURL入力と遠隔同期の2通りです。</div>
     <div class="row"><label>動画をループ再生</label><input type="checkbox" id="set-loop"></div>
     <div class="row"><label>高画質モード（2倍描画）</label><input type="checkbox" id="set-hq"></div>
+    <div class="row"><label>再生UIを表示</label><input type="checkbox" id="set-player"></div>
+    <div class="note">再生UIは左下のガラスカードです。「ボタンを自動で隠す」がONのときはボタンと一緒に自動で隠れ、画面タップで再表示されます。</div>
     <div class="group-head">時計プリセット</div>
     <div id="preset-list"></div>
     <button id="add-preset" type="button">＋ プリセットを追加</button>
@@ -873,7 +1034,7 @@
     loop: true, blur: 0, dateRatio: 80, gap: -5, dateWeight: "800",
     letterSpacing: 1,
     volume: 100, font: "system", layoutOrder: "time-date", align: "center",
-    showWeather: false, hq: true
+    showWeather: false, hq: true, showPlayer: true
   };
   var preset2Look = JSON.parse(JSON.stringify(defaultLook));
   preset2Look.size = 70; preset2Look.posY = -35; preset2Look.posX = -22;
@@ -960,7 +1121,7 @@
     padHour: "P", shadow: "H", autoHide: "A", loop: "L", blur: "b",
     dateRatio: "r", gap: "g", dateWeight: "W", letterSpacing: "e",
     volume: "v", font: "f", layoutOrder: "l", align: "a",
-    showWeather: "t", hq: "q"
+    showWeather: "t", hq: "q", showPlayer: "U"
   };
   var CODE_KEYS_REV = {};
   for (var ck in CODE_KEYS) CODE_KEYS_REV[CODE_KEYS[ck]] = ck;
@@ -1099,6 +1260,8 @@
     document.getElementById("val-dateratio").textContent = settings.dateRatio + "%";
     document.getElementById("val-gap").textContent = settings.gap;
     window.__clockLoop = settings.loop;
+    var pui = document.getElementById("player-ui");
+    if (pui) pui.style.display = settings.showPlayer === false ? "none" : "";
     tick();
   }
   function saveSettings() {
@@ -1165,6 +1328,7 @@
     document.getElementById("set-autohide").checked = settings.autoHide;
     document.getElementById("set-loop").checked = settings.loop;
     document.getElementById("set-hq").checked = settings.hq !== false;
+    document.getElementById("set-player").checked = settings.showPlayer !== false;
     document.getElementById("set-blur").value = settings.blur;
     document.getElementById("set-dateratio").value = settings.dateRatio;
     document.getElementById("set-gap").value = settings.gap;
@@ -1298,6 +1462,7 @@
   bind("set-autohide", "autoHide", function (el) { return el.checked; });
   bind("set-loop", "loop", function (el) { return el.checked; });
   bind("set-hq", "hq", function (el) { return el.checked; });
+  bind("set-player", "showPlayer", function (el) { return el.checked; });
   bind("set-blur", "blur", function (el) { return Number(el.value); });
   bind("set-dateratio", "dateRatio", function (el) { return Number(el.value); });
   bind("set-gap", "gap", function (el) { return Number(el.value); });
@@ -1424,13 +1589,17 @@
   // ボタン自動非表示（画面タップで再表示）
   var hideTimer = null;
   function scheduleAutoHide() {
+    var pui = document.getElementById("player-ui");
     buttonsEl.style.opacity = "1";
     buttonsEl.style.pointerEvents = "";
+    if (pui) { pui.style.opacity = "1"; pui.style.pointerEvents = ""; }
     if (hideTimer) clearTimeout(hideTimer);
     if (settings.autoHide) {
       hideTimer = setTimeout(function () {
         buttonsEl.style.opacity = "0";
         buttonsEl.style.pointerEvents = "none";
+        var p = document.getElementById("player-ui");
+        if (p) { p.style.opacity = "0"; p.style.pointerEvents = "none"; }
       }, 4000);
     }
   }
@@ -1676,6 +1845,218 @@
     }
     alert("設定を読み込みました");
   });
+
+  /*PLAYER-UI-START*/
+  // 再生UI（左下ガラスカード）: タイトル/サムネイル/疑似ビジュアライザー/
+  // 再生・一時停止・前へ・次へ・リロード・ミュート。
+  // サムネイルから色を抽出してカードのグラデーションに反映する。
+  // 本編未確定（広告中含む）はCSSで隠れ、タイトル等も更新しない
+  // （広告の情報を表示しない・fail-closed維持）。
+  var playerUiEl = document.getElementById("player-ui");
+  var playerThumbEl = document.getElementById("player-thumb");
+  var playerTitleEl = document.getElementById("player-title");
+  var playerAuthorEl = document.getElementById("player-author");
+  var playerLiveEl = document.getElementById("player-live");
+  var playerFillEl = document.getElementById("player-progress-fill");
+  var playerCurEl = document.getElementById("player-time-cur");
+  var playerDurEl = document.getElementById("player-time-dur");
+  var pcPrevBtn = document.getElementById("pc-prev");
+  var pcNextBtn = document.getElementById("pc-next");
+  var uiVideoId = null;   // カードに表示中の動画ID
+  var uiIsLive = false;
+
+  // 疑似ビジュアライザーのバー生成（高さ・速さをばらつかせる）
+  (function () {
+    var viz = document.getElementById("player-visualizer");
+    if (!viz) return;
+    for (var i = 0; i < 28; i++) {
+      var bar = document.createElement("span");
+      var h = 35 + Math.round(Math.abs(Math.sin(i * 1.7)) * 60);
+      bar.style.setProperty("--bar-h", h + "%");
+      bar.style.animationDuration = (0.55 + (i % 7) * 0.11) + "s";
+      bar.style.animationDelay = (-(i % 9) * 0.13) + "s";
+      viz.appendChild(bar);
+    }
+  })();
+
+  function fmtPlayerTime(sec) {
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    sec = Math.floor(sec);
+    var h = Math.floor(sec / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    var s = sec % 60;
+    return (h > 0 ? h + ":" + pad(m) : m) + ":" + pad(s);
+  }
+  function rgbVar(c) {
+    return Math.round(c[0]) + ", " + Math.round(c[1]) + ", " + Math.round(c[2]);
+  }
+  // サムネイルから代表色2つを抽出（鮮やかな色を優先）。CORS等で取れなければ
+  // フォールバック色のままにする
+  function extractThumbColors(id) {
+    if (!id || typeof Image !== "function") return;
+    var img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = function () {
+      try {
+        var canvas = document.createElement("canvas");
+        canvas.width = 48; canvas.height = 27;
+        var ctx = canvas.getContext("2d");
+        // hqdefault の黒帯を避けて中央を切り取る
+        var sh = img.height * 0.75;
+        ctx.drawImage(img, 0, (img.height - sh) / 2, img.width, sh, 0, 0, 48, 27);
+        var data = ctx.getImageData(0, 0, 48, 27).data;
+        var sum = [0, 0, 0], n = 0;
+        var vivid = [0, 0, 0], vividW = 0;
+        for (var i = 0; i < data.length; i += 16) {
+          var r = data[i], g = data[i + 1], b = data[i + 2];
+          var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+          var sat = mx === 0 ? 0 : (mx - mn) / mx;
+          var lum = (r + g + b) / 3;
+          if (lum < 18 || lum > 242) continue; // 黒帯・白飛びを除外
+          sum[0] += r; sum[1] += g; sum[2] += b; n++;
+          var w = sat * sat * (mx / 255);
+          if (w > 0.02) {
+            vivid[0] += r * w; vivid[1] += g * w; vivid[2] += b * w; vividW += w;
+          }
+        }
+        if (!n) return;
+        var avg = [sum[0] / n, sum[1] / n, sum[2] / n];
+        var acc = vividW > 0
+          ? [vivid[0] / vividW, vivid[1] / vividW, vivid[2] / vividW]
+          : avg;
+        // 暗すぎる色は少し持ち上げてガラスの発色を保つ
+        function lift(c) {
+          var l = (c[0] + c[1] + c[2]) / 3;
+          var f = l < 90 ? 90 / Math.max(1, l) : 1;
+          return [Math.min(255, c[0] * f), Math.min(255, c[1] * f), Math.min(255, c[2] * f)];
+        }
+        if (uiVideoId !== id) return; // 切替済みなら古い結果を捨てる
+        playerUiEl.style.setProperty("--player-accent", rgbVar(lift(acc)));
+        playerUiEl.style.setProperty("--player-accent2", rgbVar(lift(avg)));
+      } catch (e) { /* CORS不可などはフォールバック色のまま */ }
+    };
+    img.onerror = function () { /* フォールバック色のまま */ };
+    img.src = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+  }
+  function setPlayerCardVideo(id, title, author, isLive) {
+    uiVideoId = id;
+    uiIsLive = !!isLive;
+    if (id) {
+      playerThumbEl.onerror = function () {
+        playerThumbEl.onerror = null;
+        playerThumbEl.src = "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
+      };
+      playerThumbEl.src = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+      extractThumbColors(id);
+    }
+    if (title) playerTitleEl.textContent = title;
+    playerAuthorEl.textContent = author || "";
+    playerLiveEl.style.display = isLive ? "block" : "none";
+  }
+  // 初期表示（確定前はad-modeで隠れている）
+  if (videoId) setPlayerCardVideo(videoId, "", "", false);
+
+  function updatePlayerUi() {
+    if (!playerUiEl || settings.showPlayer === false) return;
+    var state = -1, cur = 0, dur = 0;
+    if (player && typeof player.getPlayerState === "function") {
+      try { state = player.getPlayerState(); } catch (e) {}
+    }
+    playerUiEl.classList.toggle("playing", state === 1);
+    playerUiEl.classList.toggle("muted", !!muted);
+    var hasPlaylist = !!expectedPlaylistId;
+    pcPrevBtn.disabled = !hasPlaylist;
+    pcNextBtn.disabled = !hasPlaylist;
+    if (player && typeof player.getCurrentTime === "function") {
+      try { cur = player.getCurrentTime() || 0; } catch (e) {}
+      try { dur = player.getDuration() || 0; } catch (e) {}
+    }
+    if (uiIsLive) {
+      playerFillEl.style.width = "100%";
+      playerCurEl.textContent = "LIVE";
+      playerDurEl.textContent = "";
+    } else if (dur > 0) {
+      playerFillEl.style.width = Math.min(100, Math.max(0, cur / dur * 100)) + "%";
+      playerCurEl.textContent = fmtPlayerTime(cur);
+      playerDurEl.textContent = fmtPlayerTime(dur);
+    } else {
+      playerFillEl.style.width = "0%";
+      playerCurEl.textContent = fmtPlayerTime(cur);
+      playerDurEl.textContent = "0:00";
+    }
+    // タイトル・サムネイルは本編確定後にだけ更新（広告情報を出さない）
+    if (contentConfirmed && !adMode && player &&
+        typeof player.getVideoData === "function") {
+      try {
+        var data = player.getVideoData() || {};
+        var id = data.video_id || "";
+        if (id && (id !== uiVideoId || (data.title && data.title !== playerTitleEl.textContent))) {
+          setPlayerCardVideo(id, data.title || "", data.author || "", !!data.isLive);
+        } else if (id && !!data.isLive !== uiIsLive) {
+          uiIsLive = !!data.isLive;
+          playerLiveEl.style.display = uiIsLive ? "block" : "none";
+        }
+      } catch (e) {}
+    }
+  }
+  setInterval(updatePlayerUi, 500);
+
+  document.getElementById("pc-playpause").addEventListener("click", function () {
+    if (!player || typeof player.playVideo !== "function") return;
+    try {
+      var state = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
+      if (state === 1) {
+        if (typeof player.pauseVideo === "function") player.pauseVideo();
+      } else if (state === 0 || state === 5 || state === -1) {
+        reloadCurrentSource();
+      } else {
+        player.playVideo();
+        freezeStage = 0;
+        lastProgressAt = Date.now();
+        maybeUnmute();
+        if (!contentConfirmed) scheduleAdCheck(0);
+      }
+    } catch (e) {}
+    setTimeout(updatePlayerUi, 120);
+  });
+  pcPrevBtn.addEventListener("click", function () {
+    if (!expectedPlaylistId || !player || typeof player.previousVideo !== "function") return;
+    try { player.previousVideo(); } catch (e) {}
+    freezeStage = 0;
+    scheduleAdCheck(0);
+  });
+  pcNextBtn.addEventListener("click", function () {
+    if (!expectedPlaylistId || !player || typeof player.nextVideo !== "function") return;
+    try { player.nextVideo(); } catch (e) {}
+    freezeStage = 0;
+    scheduleAdCheck(0);
+  });
+  document.getElementById("pc-reload").addEventListener("click", function () {
+    reloadCurrentSource();
+  });
+  document.getElementById("pc-mute").addEventListener("click", function () {
+    muteBtn.click(); // 既存のミュート処理（fail-closed込み）を共用
+    setTimeout(updatePlayerUi, 60);
+  });
+  // プログレスバーをタップしてシーク（ライブは対象外）
+  document.getElementById("player-progress").addEventListener("click", function (e) {
+    if (uiIsLive || !player || typeof player.seekTo !== "function") return;
+    var dur = 0;
+    try { dur = player.getDuration() || 0; } catch (err) {}
+    if (!(dur > 0)) return;
+    var rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width) return;
+    var ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    try {
+      player.seekTo(dur * ratio, true);
+      if (typeof player.playVideo === "function") player.playVideo();
+    } catch (err) {}
+    freezeStage = 0;
+    lastProgressAt = Date.now();
+    maybeUnmute();
+    setTimeout(updatePlayerUi, 120);
+  });
+  /*PLAYER-UI-END*/
 
   applySettings();
   setInterval(tick, 1000);
