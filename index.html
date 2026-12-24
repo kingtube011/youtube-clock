@@ -170,12 +170,13 @@
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,0.12); }
   .row label { flex: 1; }
   .row input[type=range] { flex: 1.2; accent-color: #fff; }
-  .row select, .row input[type=text], .row input[type=color], .row input[type=time] {
+  .row select, .row input[type=text], .row input[type=color], .row input[type=time], .row input[type=number] {
     background: rgba(255,255,255,0.12); color: #fff; border: 0;
     border-radius: 8px; padding: 7px 9px;
     font-size: 16px; /* 16px未満だとiOSがフォーカス時に自動ズームする */
   }
   .row select { min-width: 0; }
+  .row input[type=number] { width: 78px; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
   .row input[type=text] { flex: 1.2; min-width: 0; }
   .row input[type=checkbox] {
     -webkit-appearance: none; appearance: none;
@@ -229,8 +230,14 @@
     backdrop-filter: blur(18px) saturate(1.5);
     transition: opacity 0.4s ease, background 0.8s ease, box-shadow 0.8s ease;
     pointer-events: auto; touch-action: none; cursor: grab;
+    transform-origin: 0 100%;
   }
   #player-ui.dragging { cursor: grabbing; }
+  #player-resize-handle {
+    position: absolute; top: -6px; right: -6px; width: 34px; height: 34px;
+    border-radius: 50%; cursor: nesw-resize; touch-action: none; z-index: 3;
+    background: radial-gradient(circle at center, rgba(255,255,255,0.95) 0 5px, rgba(255,255,255,0.25) 6px 10px, transparent 11px);
+  }
   #player-thumb { -webkit-user-drag: none; user-select: none; }
   /* 広告・未確定中は時計のみ表示（fail-closed）に合わせて隠す */
   body.ad-mode #player-ui {
@@ -380,6 +387,7 @@
       <svg class="icon-muted" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4L13.8 12l-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></svg>
     </button>
   </div>
+  <div id="player-resize-handle" aria-label="ガラスカードの大きさを変更" title="ドラッグで大きさ変更"></div>
 </div>
 <div id="settings-panel">
   <div id="settings-card">
@@ -393,12 +401,13 @@
     <div class="row"><label>ガラスカードは常に表示する</label><input type="checkbox" id="set-player-always"></div>
     <div class="row"><label>ガラスカード位置（横）</label><input type="range" id="set-playerx" min="-2" max="70" step="1"><span class="val" id="val-playerx"></span></div>
     <div class="row"><label>ガラスカード位置（縦）</label><input type="range" id="set-playery" min="-70" max="2" step="1"><span class="val" id="val-playery"></span></div>
-    <div class="note">再生UIは左下のガラスカードです。カードの表示は「ボタンを自動で隠す」とは別で、「再生UIを表示」と「ガラスカードは常に表示する」の2設定だけで決まります。常時表示がOFFのときはカード専用のタイマーで4秒後に自動で消え、画面タップで再表示します。広告・未確定中はどちらでも隠れます。時計とガラスカードは直接ドラッグして位置を動かせます（ボタンと再生バーは通常どおり操作できます）。</div>
+    <div class="row"><label>ガラスカードの大きさ（%）</label><input type="number" class="num-input" id="set-playersize" step="5" inputmode="decimal"><span class="val" id="val-playersize"></span></div>
+    <div class="note">再生UIは左下のガラスカードです。カードの表示は「ボタンを自動で隠す」とは別で、「再生UIを表示」と「ガラスカードは常に表示する」の2設定だけで決まります。常時表示がOFFのときはカード専用のタイマーで4秒後に自動で消え、画面タップで再表示します。広告・未確定中はどちらでも隠れます。時計とガラスカードは直接ドラッグして位置を動かせ、ピンチ（2本指）で大きさも変えられます。ガラスカードは右上の丸をドラッグしても大きさを変えられます。文字サイズとガラスカードの大きさに下限・上限はありません（数値入力可）。ボタンと再生バーは通常どおり操作できます。</div>
     <div class="group-head">時計プリセット</div>
     <div id="preset-list"></div>
     <button id="add-preset" type="button">＋ プリセットを追加</button>
     <div class="group-head">時計の見た目</div>
-    <div class="row"><label>文字サイズ</label><input type="range" id="set-size" min="50" max="150" step="5"><span class="val" id="val-size"></span></div>
+    <div class="row"><label>文字サイズ（%）</label><input type="number" class="num-input" id="set-size" step="5" inputmode="decimal"><span class="val" id="val-size"></span></div>
     <div class="row"><label>文字の太さ</label>
       <select id="set-weight">
         <option value="100">極細</option><option value="200">細い</option>
@@ -1046,7 +1055,7 @@
     letterSpacing: 1,
     volume: 100, font: "system", layoutOrder: "time-date", align: "center",
     showWeather: false, hq: true, showPlayer: true, playerAlwaysShow: false,
-    playerX: 0, playerY: 0
+    playerX: 0, playerY: 0, playerSize: 100
   };
   var preset2Look = JSON.parse(JSON.stringify(defaultLook));
   preset2Look.size = 70; preset2Look.posY = -35; preset2Look.posX = -22;
@@ -1134,7 +1143,7 @@
     dateRatio: "r", gap: "g", dateWeight: "W", letterSpacing: "e",
     volume: "v", font: "f", layoutOrder: "l", align: "a",
     showWeather: "t", hq: "q", showPlayer: "U", playerAlwaysShow: "K",
-    playerX: "X", playerY: "Y"
+    playerX: "X", playerY: "Y", playerSize: "Z"
   };
   var CODE_KEYS_REV = {};
   for (var ck in CODE_KEYS) CODE_KEYS_REV[CODE_KEYS[ck]] = ck;
@@ -1222,13 +1231,15 @@
   function applyCardPosition() {
     var pui = document.getElementById("player-ui");
     if (!pui) return;
+    var scale = (settings.playerSize || 100) / 100;
+    if (!(scale > 0) || !isFinite(scale)) scale = 1;
     var xPx = (settings.playerX || 0) / 100 * window.innerWidth;
     var yPx = (settings.playerY || 0) / 100 * window.innerHeight;
-    var maxX = Math.max(-8, window.innerWidth - 24 - pui.offsetWidth);
+    var maxX = Math.max(-8, window.innerWidth - 24 - pui.offsetWidth * scale);
     xPx = Math.min(maxX, Math.max(-8, xPx));
-    var minY = Math.min(8, -(window.innerHeight - 24 - pui.offsetHeight));
+    var minY = Math.min(8, -(window.innerHeight - 24 - pui.offsetHeight * scale));
     yPx = Math.max(minY, Math.min(8, yPx));
-    pui.style.transform = "translate(" + xPx + "px, " + yPx + "px)";
+    pui.style.transform = "translate(" + xPx + "px, " + yPx + "px) scale(" + scale + ")";
   }
   function applySettings() {
     var base = Math.min(window.innerWidth, window.innerHeight * 1.6);
@@ -1301,6 +1312,7 @@
     }
     document.getElementById("val-playerx").textContent = Math.round(settings.playerX || 0);
     document.getElementById("val-playery").textContent = Math.round(settings.playerY || 0);
+    document.getElementById("val-playersize").textContent = (settings.playerSize || 100) + "%";
     tick();
   }
   function saveSettings() {
@@ -1334,6 +1346,7 @@
     // 旧プリセット（カード位置なし）では現在のカード位置を保持する
     if (snap.playerX === undefined) merged.playerX = settings.playerX || 0;
     if (snap.playerY === undefined) merged.playerY = settings.playerY || 0;
+    if (snap.playerSize === undefined) merged.playerSize = settings.playerSize || 100;
     merged.presets = settings.presets;
     merged.__migrations = settings.__migrations;
     merged.__version = SETTINGS_VERSION;
@@ -1374,6 +1387,7 @@
     document.getElementById("set-player-always").checked = !!settings.playerAlwaysShow;
     document.getElementById("set-playerx").value = Math.round(settings.playerX || 0);
     document.getElementById("set-playery").value = Math.round(settings.playerY || 0);
+    document.getElementById("set-playersize").value = settings.playerSize || 100;
     document.getElementById("set-blur").value = settings.blur;
     document.getElementById("set-dateratio").value = settings.dateRatio;
     document.getElementById("set-gap").value = settings.gap;
@@ -1493,7 +1507,17 @@
       saveSettings(); applySettings();
     });
   }
-  bind("set-size", "size", function (el) { return Number(el.value); });
+  // 大きさは下限・上限なし（数値入力）。空欄・0以下・不正値は現在の値を保持
+  function bindSize(id, key) {
+    document.getElementById(id).addEventListener("input", function (e) {
+      var v = Number(e.target.value);
+      if (e.target.value === "" || !isFinite(v) || v <= 0) return;
+      settings[key] = v;
+      saveSettings(); applySettings();
+    });
+  }
+  bindSize("set-size", "size");
+  bindSize("set-playersize", "playerSize");
   bind("set-weight", "weight", function (el) { return el.value; });
   bind("set-color", "color", function (el) { return el.value; });
   bind("set-opacity", "opacity", function (el) { return Number(el.value); });
@@ -1702,48 +1726,95 @@
   // 6px未満の動きはタップとして扱い、再表示等の通常動作を妨げない。
   function clampNum(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
   function round1(v) { return Math.round(v * 10) / 10; }
-  [timeEl, dateEl, weatherEl].forEach(function (handle) {
+  // 時計: 1本指ドラッグで移動、2本指ピンチで文字サイズ変更（下限・上限なし）。
+  // マウスホイールでもサイズ変更可。サイズは settings.size に保存し設定画面と連動。
+  (function () {
+    var pointers = {}; // pointerId -> {x, y}
     var startX = 0, startY = 0, startPosX = 0, startPosY = 0;
-    var pointerId = null, moved = false;
-    handle.addEventListener("pointerdown", function (e) {
-      if (e.button !== undefined && e.button > 0) return;
-      pointerId = e.pointerId;
-      startX = e.clientX; startY = e.clientY;
-      startPosX = settings.posX || 0; startPosY = settings.posY || 0;
-      moved = false;
-      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
-    });
-    handle.addEventListener("pointermove", function (e) {
-      if (pointerId === null || e.pointerId !== pointerId) return;
-      var dx = e.clientX - startX, dy = e.clientY - startY;
-      if (!moved && Math.hypot(dx, dy) < 6) return;
-      moved = true;
-      draggingClock = true;
-      clockBox.classList.add("dragging");
-      settings.posX = clampNum(round1(startPosX + dx / window.innerWidth * 100), -35, 35);
-      settings.posY = clampNum(round1(startPosY + dy / window.innerHeight * 100), -35, 35);
-      clockBox.style.transform =
-        "translate(" + settings.posX + "vw, " + settings.posY + "vh)";
-      document.getElementById("set-posx").value = Math.round(settings.posX);
-      document.getElementById("set-posy").value = Math.round(settings.posY);
-      document.getElementById("val-posx").textContent = Math.round(settings.posX);
-      document.getElementById("val-posy").textContent = Math.round(settings.posY);
-      e.preventDefault();
-    });
-    function endClockDrag(e) {
-      if (pointerId === null || e.pointerId !== pointerId) return;
-      pointerId = null;
-      clockBox.classList.remove("dragging");
-      if (moved) {
-        draggingClock = false;
-        suppressClickUntil = Date.now() + 350;
-        saveSettings();
-      }
-      moved = false;
+    var dragId = null, moved = false, pinching = false;
+    var pinchStartDist = 0, pinchStartSize = 100;
+    function pointerList() {
+      return Object.keys(pointers).map(function (k) { return pointers[k]; });
     }
-    handle.addEventListener("pointerup", endClockDrag);
-    handle.addEventListener("pointercancel", endClockDrag);
-  });
+    function syncSizeUi() {
+      document.getElementById("set-size").value = settings.size;
+      document.getElementById("val-size").textContent = settings.size + "%";
+    }
+    [timeEl, dateEl, weatherEl].forEach(function (handle) {
+      handle.addEventListener("pointerdown", function (e) {
+        if (e.button !== undefined && e.button > 0) return;
+        pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+        try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+        var list = pointerList();
+        if (list.length === 2) {
+          pinching = true; moved = true; draggingClock = true;
+          clockBox.classList.add("dragging");
+          pinchStartDist = Math.max(1, Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y));
+          pinchStartSize = settings.size || 100;
+        } else if (list.length === 1) {
+          dragId = e.pointerId;
+          startX = e.clientX; startY = e.clientY;
+          startPosX = settings.posX || 0; startPosY = settings.posY || 0;
+          moved = false;
+        }
+      });
+      handle.addEventListener("pointermove", function (e) {
+        if (!pointers[e.pointerId]) return;
+        pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+        var list = pointerList();
+        if (pinching && list.length >= 2) {
+          var dist = Math.max(1, Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y));
+          var v = pinchStartSize * dist / pinchStartDist;
+          if (isFinite(v) && v > 0) {
+            settings.size = Math.round(v * 10) / 10;
+            applySettings(); syncSizeUi();
+          }
+          e.preventDefault();
+          return;
+        }
+        if (dragId === null || e.pointerId !== dragId) return;
+        var dx = e.clientX - startX, dy = e.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 6) return;
+        moved = true;
+        draggingClock = true;
+        clockBox.classList.add("dragging");
+        settings.posX = clampNum(round1(startPosX + dx / window.innerWidth * 100), -35, 35);
+        settings.posY = clampNum(round1(startPosY + dy / window.innerHeight * 100), -35, 35);
+        clockBox.style.transform =
+          "translate(" + settings.posX + "vw, " + settings.posY + "vh)";
+        document.getElementById("set-posx").value = Math.round(settings.posX);
+        document.getElementById("set-posy").value = Math.round(settings.posY);
+        document.getElementById("val-posx").textContent = Math.round(settings.posX);
+        document.getElementById("val-posy").textContent = Math.round(settings.posY);
+        e.preventDefault();
+      });
+      function endClockPointer(e) {
+        if (!pointers[e.pointerId]) return;
+        delete pointers[e.pointerId];
+        if (pointerList().length < 2) pinching = false;
+        if (e.pointerId === dragId) dragId = null;
+        if (pointerList().length === 0) {
+          clockBox.classList.remove("dragging");
+          if (moved) {
+            draggingClock = false;
+            suppressClickUntil = Date.now() + 350;
+            saveSettings();
+          }
+          moved = false;
+        }
+      }
+      handle.addEventListener("pointerup", endClockPointer);
+      handle.addEventListener("pointercancel", endClockPointer);
+      handle.addEventListener("wheel", function (e) {
+        e.preventDefault();
+        var v = (settings.size || 100) * Math.exp(-e.deltaY * 0.0015);
+        if (isFinite(v) && v > 0) {
+          settings.size = Math.round(v * 10) / 10;
+          applySettings(); syncSizeUi(); saveSettings();
+        }
+      }, { passive: false });
+    });
+  })();
 
   // 時計（1秒更新）
   var WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -1831,6 +1902,28 @@
       range.parentNode.insertBefore(minus, range);
       range.parentNode.insertBefore(plus, range.nextSibling);
     })(ranges[ri]);
+  }
+
+  // 数値入力（大きさ等、下限・上限なし）にも － ＋ ボタンを付ける
+  var numInputs = document.querySelectorAll('#settings-card input[type=number].num-input');
+  for (var ni = 0; ni < numInputs.length; ni++) {
+    (function (input) {
+      function step(dir) {
+        var st = Number(input.step) || 1;
+        var v = (Number(input.value) || 0) + dir * st;
+        if (!(v > 0)) return;
+        input.value = Math.round(v * 10) / 10;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      var minus = document.createElement("button");
+      minus.className = "step-btn"; minus.textContent = "−";
+      minus.addEventListener("click", function () { step(-1); });
+      var plus = document.createElement("button");
+      plus.className = "step-btn"; plus.textContent = "＋";
+      plus.addEventListener("click", function () { step(1); });
+      input.parentNode.insertBefore(minus, input);
+      input.parentNode.insertBefore(plus, input.nextSibling);
+    })(numInputs[ni]);
   }
 
   // 中野区の天気（Open-Meteo、キー不要）。失敗時は非表示のまま壊れない
@@ -2195,24 +2288,57 @@
     maybeUnmute();
     setTimeout(updatePlayerUi, 120);
   });
-  // ガラスカードを直接ドラッグして移動（タッチ・マウス両対応）。
-  // ボタンと再生バーの上ではドラッグを開始せず、通常操作を優先する。
-  // 位置は playerX(vw)/playerY(vh) に保存し、設定スライダーと連動する。
+  // ガラスカード: 1本指ドラッグで移動、2本指ピンチ／右上ハンドルの
+  // ドラッグ／マウスホイールで大きさ変更（下限・上限なし）。
+  // ボタンと再生バーの上では開始せず、通常操作を優先する。
+  // 位置は playerX/playerY、大きさは playerSize(%) に保存し設定画面と連動。
   (function () {
+    var pointers = {};
     var startX = 0, startY = 0, startPlayerX = 0, startPlayerY = 0;
-    var pointerId = null, moved = false;
+    var dragId = null, moved = false, pinching = false;
+    var pinchStartDist = 0, pinchStartSize = 100;
+    function pointerList() {
+      return Object.keys(pointers).map(function (k) { return pointers[k]; });
+    }
+    function setCardSize(v) {
+      if (!isFinite(v) || v <= 0) return;
+      settings.playerSize = Math.round(v * 10) / 10;
+      applyCardPosition();
+      document.getElementById("set-playersize").value = settings.playerSize;
+      document.getElementById("val-playersize").textContent = settings.playerSize + "%";
+    }
     playerUiEl.addEventListener("pointerdown", function (e) {
       if (e.button !== undefined && e.button > 0) return;
-      if (e.target.closest && e.target.closest("button, #player-progress")) return;
-      pointerId = e.pointerId;
-      startX = e.clientX; startY = e.clientY;
-      startPlayerX = settings.playerX || 0;
-      startPlayerY = settings.playerY || 0;
-      moved = false;
+      if (e.target.closest && e.target.closest("button, #player-progress, #player-resize-handle")) return;
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
       try { playerUiEl.setPointerCapture(e.pointerId); } catch (err) {}
+      var list = pointerList();
+      if (list.length === 2) {
+        pinching = true; moved = true; draggingCard = true;
+        playerUiEl.classList.add("dragging");
+        if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+        showCard();
+        pinchStartDist = Math.max(1, Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y));
+        pinchStartSize = settings.playerSize || 100;
+      } else if (list.length === 1) {
+        dragId = e.pointerId;
+        startX = e.clientX; startY = e.clientY;
+        startPlayerX = settings.playerX || 0;
+        startPlayerY = settings.playerY || 0;
+        moved = false;
+      }
     });
     playerUiEl.addEventListener("pointermove", function (e) {
-      if (pointerId === null || e.pointerId !== pointerId) return;
+      if (!pointers[e.pointerId]) return;
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      var list = pointerList();
+      if (pinching && list.length >= 2) {
+        var dist = Math.max(1, Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y));
+        setCardSize(pinchStartSize * dist / pinchStartDist);
+        e.preventDefault();
+        return;
+      }
+      if (dragId === null || e.pointerId !== dragId) return;
       var dx = e.clientX - startX, dy = e.clientY - startY;
       if (!moved && Math.hypot(dx, dy) < 6) return;
       moved = true;
@@ -2220,10 +2346,11 @@
       playerUiEl.classList.add("dragging");
       if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
       showCard();
+      var scale = (settings.playerSize || 100) / 100;
       var xPx = (startPlayerX / 100 * window.innerWidth) + dx;
       var yPx = (startPlayerY / 100 * window.innerHeight) + dy;
-      var maxX = Math.max(-8, window.innerWidth - 24 - playerUiEl.offsetWidth);
-      var minY = Math.min(8, -(window.innerHeight - 24 - playerUiEl.offsetHeight));
+      var maxX = Math.max(-8, window.innerWidth - 24 - playerUiEl.offsetWidth * scale);
+      var minY = Math.min(8, -(window.innerHeight - 24 - playerUiEl.offsetHeight * scale));
       xPx = clampNum(xPx, -8, maxX);
       yPx = clampNum(yPx, minY, 8);
       settings.playerX = round1(xPx / window.innerWidth * 100);
@@ -2235,20 +2362,62 @@
       document.getElementById("val-playery").textContent = Math.round(settings.playerY);
       e.preventDefault();
     });
-    function endCardDrag(e) {
-      if (pointerId === null || e.pointerId !== pointerId) return;
-      pointerId = null;
-      playerUiEl.classList.remove("dragging");
-      if (moved) {
+    function endCardPointer(e) {
+      if (!pointers[e.pointerId]) return;
+      delete pointers[e.pointerId];
+      if (pointerList().length < 2) pinching = false;
+      if (e.pointerId === dragId) dragId = null;
+      if (pointerList().length === 0) {
+        playerUiEl.classList.remove("dragging");
+        if (moved) {
+          draggingCard = false;
+          suppressClickUntil = Date.now() + 350;
+          saveSettings();
+          scheduleCardAutoHide(false);
+        }
+        moved = false;
+      }
+    }
+    playerUiEl.addEventListener("pointerup", endCardPointer);
+    playerUiEl.addEventListener("pointercancel", endCardPointer);
+    playerUiEl.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      setCardSize((settings.playerSize || 100) * Math.exp(-e.deltaY * 0.0015));
+      saveSettings();
+    }, { passive: false });
+    // 右上ハンドルをドラッグしてリサイズ（右・上へ引くと大きくなる）
+    var handleEl = document.getElementById("player-resize-handle");
+    if (handleEl) {
+      var hId = null, hStartX = 0, hStartY = 0, hStartSize = 100, hStartW = 300;
+      handleEl.addEventListener("pointerdown", function (e) {
+        if (e.button !== undefined && e.button > 0) return;
+        e.preventDefault(); e.stopPropagation();
+        hId = e.pointerId;
+        hStartX = e.clientX; hStartY = e.clientY;
+        hStartSize = settings.playerSize || 100;
+        hStartW = Math.max(1, playerUiEl.getBoundingClientRect().width);
+        draggingCard = true;
+        if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+        showCard();
+        try { handleEl.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      handleEl.addEventListener("pointermove", function (e) {
+        if (hId === null || e.pointerId !== hId) return;
+        var delta = ((e.clientX - hStartX) - (e.clientY - hStartY)) / Math.SQRT2;
+        setCardSize(hStartSize * (hStartW + delta) / hStartW);
+        e.preventDefault();
+      });
+      function endHandle(e) {
+        if (hId === null || e.pointerId !== hId) return;
+        hId = null;
         draggingCard = false;
         suppressClickUntil = Date.now() + 350;
         saveSettings();
         scheduleCardAutoHide(false);
       }
-      moved = false;
+      handleEl.addEventListener("pointerup", endHandle);
+      handleEl.addEventListener("pointercancel", endHandle);
     }
-    playerUiEl.addEventListener("pointerup", endCardDrag);
-    playerUiEl.addEventListener("pointercancel", endCardDrag);
   })();
   /*PLAYER-UI-END*/
 
