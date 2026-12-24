@@ -57,6 +57,12 @@
   }
   @media (orientation: landscape) { #time { font-size: 34vh; } }
   #date { font-size: 5vw; font-weight: 300; margin-top: 2vh; opacity: 0.9; }
+  /* 時計は直接ドラッグで移動できる */
+  #time, #date, #weather {
+    pointer-events: auto; touch-action: none; cursor: grab;
+  }
+  #clock-box.dragging #time, #clock-box.dragging #date,
+  #clock-box.dragging #weather { cursor: grabbing; }
   #weather { font-size: 3.5vw; font-weight: 400; margin-top: 1.2vh; opacity: 0.95; display: none; }
   /* 広告中（推定検知）: 時計のみ表示 */
   body.ad-mode #player-wrap, body.ad-mode #bg-image {
@@ -222,8 +228,10 @@
     -webkit-backdrop-filter: blur(18px) saturate(1.5);
     backdrop-filter: blur(18px) saturate(1.5);
     transition: opacity 0.4s ease, background 0.8s ease, box-shadow 0.8s ease;
-    pointer-events: auto; touch-action: manipulation;
+    pointer-events: auto; touch-action: none; cursor: grab;
   }
+  #player-ui.dragging { cursor: grabbing; }
+  #player-thumb { -webkit-user-drag: none; user-select: none; }
   /* 広告・未確定中は時計のみ表示（fail-closed）に合わせて隠す */
   body.ad-mode #player-ui {
     opacity: 0 !important; visibility: hidden; pointer-events: none !important;
@@ -383,7 +391,9 @@
     <div class="row"><label>高画質モード（2倍描画）</label><input type="checkbox" id="set-hq"></div>
     <div class="row"><label>再生UIを表示</label><input type="checkbox" id="set-player"></div>
     <div class="row"><label>ガラスカードは常に表示する</label><input type="checkbox" id="set-player-always"></div>
-    <div class="note">再生UIは左下のガラスカードです。「ボタンを自動で隠す」がONのときは通常ボタンと一緒に自動で隠れますが、「ガラスカードは常に表示する」がONならカードだけは消えません。広告・未確定中はどちらでも隠れます。</div>
+    <div class="row"><label>ガラスカード位置（横）</label><input type="range" id="set-playerx" min="-2" max="70" step="1"><span class="val" id="val-playerx"></span></div>
+    <div class="row"><label>ガラスカード位置（縦）</label><input type="range" id="set-playery" min="-70" max="2" step="1"><span class="val" id="val-playery"></span></div>
+    <div class="note">再生UIは左下のガラスカードです。カードの表示は「ボタンを自動で隠す」とは別で、「再生UIを表示」と「ガラスカードは常に表示する」の2設定だけで決まります。常時表示がOFFのときはカード専用のタイマーで4秒後に自動で消え、画面タップで再表示します。広告・未確定中はどちらでも隠れます。時計とガラスカードは直接ドラッグして位置を動かせます（ボタンと再生バーは通常どおり操作できます）。</div>
     <div class="group-head">時計プリセット</div>
     <div id="preset-list"></div>
     <button id="add-preset" type="button">＋ プリセットを追加</button>
@@ -1035,7 +1045,8 @@
     loop: true, blur: 0, dateRatio: 80, gap: -5, dateWeight: "800",
     letterSpacing: 1,
     volume: 100, font: "system", layoutOrder: "time-date", align: "center",
-    showWeather: false, hq: true, showPlayer: true, playerAlwaysShow: false
+    showWeather: false, hq: true, showPlayer: true, playerAlwaysShow: false,
+    playerX: 0, playerY: 0
   };
   var preset2Look = JSON.parse(JSON.stringify(defaultLook));
   preset2Look.size = 70; preset2Look.posY = -35; preset2Look.posX = -22;
@@ -1122,7 +1133,8 @@
     padHour: "P", shadow: "H", autoHide: "A", loop: "L", blur: "b",
     dateRatio: "r", gap: "g", dateWeight: "W", letterSpacing: "e",
     volume: "v", font: "f", layoutOrder: "l", align: "a",
-    showWeather: "t", hq: "q", showPlayer: "U", playerAlwaysShow: "K"
+    showWeather: "t", hq: "q", showPlayer: "U", playerAlwaysShow: "K",
+    playerX: "X", playerY: "Y"
   };
   var CODE_KEYS_REV = {};
   for (var ck in CODE_KEYS) CODE_KEYS_REV[CODE_KEYS[ck]] = ck;
@@ -1204,6 +1216,20 @@
   var weatherText = "";
   var buttonsEl = document.getElementById("buttons");
 
+  // ガラスカード位置（playerX: vw / playerY: vh のオフセット）。
+  // 画面回転等で画面外に出ないよう、表示だけ画面内に収める
+  // （設定値自体は保持するので、元の向きに戻れば位置も戻る）
+  function applyCardPosition() {
+    var pui = document.getElementById("player-ui");
+    if (!pui) return;
+    var xPx = (settings.playerX || 0) / 100 * window.innerWidth;
+    var yPx = (settings.playerY || 0) / 100 * window.innerHeight;
+    var maxX = Math.max(-8, window.innerWidth - 24 - pui.offsetWidth);
+    xPx = Math.min(maxX, Math.max(-8, xPx));
+    var minY = Math.min(8, -(window.innerHeight - 24 - pui.offsetHeight));
+    yPx = Math.max(minY, Math.min(8, yPx));
+    pui.style.transform = "translate(" + xPx + "px, " + yPx + "px)";
+  }
   function applySettings() {
     var base = Math.min(window.innerWidth, window.innerHeight * 1.6);
     timeEl.style.fontSize = (base * 0.26 * settings.size / 100) + "px";
@@ -1264,13 +1290,17 @@
     var pui = document.getElementById("player-ui");
     if (pui) {
       pui.style.display = settings.showPlayer === false ? "none" : "";
-      // 常時表示ONなら自動非表示で消えた状態から即戻す
+      applyCardPosition();
+      // 常時表示ONならカード専用タイマーを止めて即戻す
       // （広告・未確定中は body.ad-mode のCSS !important が優先され隠れたまま）
-      if (settings.playerAlwaysShow) {
+      if (settings.playerAlwaysShow && settings.showPlayer !== false) {
+        if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
         pui.style.opacity = "1";
         pui.style.pointerEvents = "";
       }
     }
+    document.getElementById("val-playerx").textContent = Math.round(settings.playerX || 0);
+    document.getElementById("val-playery").textContent = Math.round(settings.playerY || 0);
     tick();
   }
   function saveSettings() {
@@ -1301,6 +1331,9 @@
         merged[k] = snap[k];
       }
     }
+    // 旧プリセット（カード位置なし）では現在のカード位置を保持する
+    if (snap.playerX === undefined) merged.playerX = settings.playerX || 0;
+    if (snap.playerY === undefined) merged.playerY = settings.playerY || 0;
     merged.presets = settings.presets;
     merged.__migrations = settings.__migrations;
     merged.__version = SETTINGS_VERSION;
@@ -1339,6 +1372,8 @@
     document.getElementById("set-hq").checked = settings.hq !== false;
     document.getElementById("set-player").checked = settings.showPlayer !== false;
     document.getElementById("set-player-always").checked = !!settings.playerAlwaysShow;
+    document.getElementById("set-playerx").value = Math.round(settings.playerX || 0);
+    document.getElementById("set-playery").value = Math.round(settings.playerY || 0);
     document.getElementById("set-blur").value = settings.blur;
     document.getElementById("set-dateratio").value = settings.dateRatio;
     document.getElementById("set-gap").value = settings.gap;
@@ -1472,8 +1507,20 @@
   bind("set-autohide", "autoHide", function (el) { return el.checked; });
   bind("set-loop", "loop", function (el) { return el.checked; });
   bind("set-hq", "hq", function (el) { return el.checked; });
-  bind("set-player", "showPlayer", function (el) { return el.checked; });
-  bind("set-player-always", "playerAlwaysShow", function (el) { return el.checked; });
+  document.getElementById("set-player").addEventListener("input", function (e) {
+    settings.showPlayer = e.target.checked;
+    saveSettings(); applySettings();
+    // カード表示はボタン自動非表示とは独立に、専用タイマーで扱う
+    if (settings.showPlayer) scheduleCardAutoHide(true);
+    else if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+  });
+  document.getElementById("set-player-always").addEventListener("input", function (e) {
+    settings.playerAlwaysShow = e.target.checked;
+    saveSettings(); applySettings();
+    if (!settings.playerAlwaysShow) scheduleCardAutoHide(true);
+  });
+  bind("set-playerx", "playerX", function (el) { return Number(el.value); });
+  bind("set-playery", "playerY", function (el) { return Number(el.value); });
   bind("set-blur", "blur", function (el) { return Number(el.value); });
   bind("set-dateratio", "dateRatio", function (el) { return Number(el.value); });
   bind("set-gap", "gap", function (el) { return Number(el.value); });
@@ -1597,29 +1644,106 @@
       newName.focus();
     }
   });
-  // ボタン自動非表示（画面タップで再表示）
+  // 自動非表示はボタンとガラスカードで完全に独立させる。
+  // - ボタン: 「ボタンを自動で隠す」ONのときだけ4秒で消える
+  // - カード: 「再生UIを表示」ONかつ「ガラスカードは常に表示する」OFFの
+  //   ときだけ、カード専用タイマーで4秒後に消える（ボタン設定に依らない）
+  // 画面タップで両方再表示する。広告・未確定中はCSSで隠れたまま。
   var hideTimer = null;
-  function scheduleAutoHide() {
-    var pui = document.getElementById("player-ui");
+  var cardHideTimer = null;
+  var draggingClock = false;
+  var draggingCard = false;
+  var suppressClickUntil = 0; // ドラッグ直後のclickで再表示しないため
+  function showButtons() {
     buttonsEl.style.opacity = "1";
     buttonsEl.style.pointerEvents = "";
-    if (pui) { pui.style.opacity = "1"; pui.style.pointerEvents = ""; }
+  }
+  function showCard() {
+    var pui = document.getElementById("player-ui");
+    if (!pui || settings.showPlayer === false) return;
+    pui.style.opacity = "1";
+    pui.style.pointerEvents = "";
+  }
+  function scheduleButtonsAutoHide() {
+    showButtons();
     if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = null;
     if (settings.autoHide) {
       hideTimer = setTimeout(function () {
         buttonsEl.style.opacity = "0";
         buttonsEl.style.pointerEvents = "none";
-        var p = document.getElementById("player-ui");
-        // 常時表示ONのときはガラスカードだけ自動非表示の対象外
-        // （広告・未確定中は body.ad-mode のCSSで隠れる）
-        if (p && !settings.playerAlwaysShow) {
-          p.style.opacity = "0"; p.style.pointerEvents = "none";
-        }
       }, 4000);
     }
   }
+  function scheduleCardAutoHide(showFirst) {
+    if (showFirst !== false) showCard();
+    if (cardHideTimer) clearTimeout(cardHideTimer);
+    cardHideTimer = null;
+    if (settings.showPlayer === false || settings.playerAlwaysShow) return;
+    cardHideTimer = setTimeout(function () {
+      cardHideTimer = null;
+      if (draggingCard) { scheduleCardAutoHide(false); return; }
+      var p = document.getElementById("player-ui");
+      if (p) { p.style.opacity = "0"; p.style.pointerEvents = "none"; }
+    }, 4000);
+  }
+  function scheduleAutoHide() {
+    scheduleButtonsAutoHide();
+    scheduleCardAutoHide(true);
+  }
   document.addEventListener("touchstart", scheduleAutoHide, { passive: true });
-  document.addEventListener("click", scheduleAutoHide);
+  document.addEventListener("click", function () {
+    if (Date.now() < suppressClickUntil) return; // ドラッグ直後は再表示しない
+    scheduleAutoHide();
+  });
+
+  // 時計を直接ドラッグして移動（タッチ・マウス両対応）。
+  // 位置は posX(vw)/posY(vh) に保存し、設定スライダーと連動する。
+  // 6px未満の動きはタップとして扱い、再表示等の通常動作を妨げない。
+  function clampNum(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function round1(v) { return Math.round(v * 10) / 10; }
+  [timeEl, dateEl, weatherEl].forEach(function (handle) {
+    var startX = 0, startY = 0, startPosX = 0, startPosY = 0;
+    var pointerId = null, moved = false;
+    handle.addEventListener("pointerdown", function (e) {
+      if (e.button !== undefined && e.button > 0) return;
+      pointerId = e.pointerId;
+      startX = e.clientX; startY = e.clientY;
+      startPosX = settings.posX || 0; startPosY = settings.posY || 0;
+      moved = false;
+      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    handle.addEventListener("pointermove", function (e) {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      var dx = e.clientX - startX, dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 6) return;
+      moved = true;
+      draggingClock = true;
+      clockBox.classList.add("dragging");
+      settings.posX = clampNum(round1(startPosX + dx / window.innerWidth * 100), -35, 35);
+      settings.posY = clampNum(round1(startPosY + dy / window.innerHeight * 100), -35, 35);
+      clockBox.style.transform =
+        "translate(" + settings.posX + "vw, " + settings.posY + "vh)";
+      document.getElementById("set-posx").value = Math.round(settings.posX);
+      document.getElementById("set-posy").value = Math.round(settings.posY);
+      document.getElementById("val-posx").textContent = Math.round(settings.posX);
+      document.getElementById("val-posy").textContent = Math.round(settings.posY);
+      e.preventDefault();
+    });
+    function endClockDrag(e) {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      pointerId = null;
+      clockBox.classList.remove("dragging");
+      if (moved) {
+        draggingClock = false;
+        suppressClickUntil = Date.now() + 350;
+        saveSettings();
+      }
+      moved = false;
+    }
+    handle.addEventListener("pointerup", endClockDrag);
+    handle.addEventListener("pointercancel", endClockDrag);
+  });
 
   // 時計（1秒更新）
   var WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -2071,6 +2195,61 @@
     maybeUnmute();
     setTimeout(updatePlayerUi, 120);
   });
+  // ガラスカードを直接ドラッグして移動（タッチ・マウス両対応）。
+  // ボタンと再生バーの上ではドラッグを開始せず、通常操作を優先する。
+  // 位置は playerX(vw)/playerY(vh) に保存し、設定スライダーと連動する。
+  (function () {
+    var startX = 0, startY = 0, startPlayerX = 0, startPlayerY = 0;
+    var pointerId = null, moved = false;
+    playerUiEl.addEventListener("pointerdown", function (e) {
+      if (e.button !== undefined && e.button > 0) return;
+      if (e.target.closest && e.target.closest("button, #player-progress")) return;
+      pointerId = e.pointerId;
+      startX = e.clientX; startY = e.clientY;
+      startPlayerX = settings.playerX || 0;
+      startPlayerY = settings.playerY || 0;
+      moved = false;
+      try { playerUiEl.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    playerUiEl.addEventListener("pointermove", function (e) {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      var dx = e.clientX - startX, dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 6) return;
+      moved = true;
+      draggingCard = true;
+      playerUiEl.classList.add("dragging");
+      if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+      showCard();
+      var xPx = (startPlayerX / 100 * window.innerWidth) + dx;
+      var yPx = (startPlayerY / 100 * window.innerHeight) + dy;
+      var maxX = Math.max(-8, window.innerWidth - 24 - playerUiEl.offsetWidth);
+      var minY = Math.min(8, -(window.innerHeight - 24 - playerUiEl.offsetHeight));
+      xPx = clampNum(xPx, -8, maxX);
+      yPx = clampNum(yPx, minY, 8);
+      settings.playerX = round1(xPx / window.innerWidth * 100);
+      settings.playerY = round1(yPx / window.innerHeight * 100);
+      applyCardPosition();
+      document.getElementById("set-playerx").value = Math.round(settings.playerX);
+      document.getElementById("set-playery").value = Math.round(settings.playerY);
+      document.getElementById("val-playerx").textContent = Math.round(settings.playerX);
+      document.getElementById("val-playery").textContent = Math.round(settings.playerY);
+      e.preventDefault();
+    });
+    function endCardDrag(e) {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      pointerId = null;
+      playerUiEl.classList.remove("dragging");
+      if (moved) {
+        draggingCard = false;
+        suppressClickUntil = Date.now() + 350;
+        saveSettings();
+        scheduleCardAutoHide(false);
+      }
+      moved = false;
+    }
+    playerUiEl.addEventListener("pointerup", endCardDrag);
+    playerUiEl.addEventListener("pointercancel", endCardDrag);
+  })();
   /*PLAYER-UI-END*/
 
   applySettings();
