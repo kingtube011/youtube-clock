@@ -249,7 +249,7 @@
     position: absolute; top: -16px; right: -16px; width: 52px; height: 52px;
     border-radius: 50%; cursor: nesw-resize; touch-action: none; z-index: 3;
     -webkit-touch-callout: none;
-    background: radial-gradient(circle at center, rgba(255,255,255,0.98) 0 7px, rgba(255,255,255,0.45) 8px 13px, rgba(255,255,255,0.14) 14px 20px, transparent 21px);
+    background: transparent; border: 0; /* 見た目なしの透明な当たり判定（右上隅ドラッグでリサイズ） */
   }
   #player-thumb { -webkit-user-drag: none; user-select: none; }
   /* 広告・未確定中は時計のみ表示（fail-closed）に合わせて隠す */
@@ -415,8 +415,9 @@
     <div class="row"><label>ガラスカードは常に表示する</label><input type="checkbox" id="set-player-always"></div>
     <div class="row"><label>ガラスカード位置（横）</label><input type="range" id="set-playerx" min="-2" max="70" step="1"><span class="val" id="val-playerx"></span></div>
     <div class="row"><label>ガラスカード位置（縦）</label><input type="range" id="set-playery" min="-70" max="2" step="1"><span class="val" id="val-playery"></span></div>
+    <div class="row"><label>ガラスの曇り具合</label><input type="range" id="set-playerfrost" min="0" max="100" step="1"><span class="val" id="val-playerfrost"></span></div>
     <div class="row"><label>ガラスカードの大きさ（%・下限上限なし）</label><input type="number" class="num-input" id="set-playersize" step="5" inputmode="decimal"><span class="val" id="val-playersize"></span></div>
-    <div class="note">再生UIは左下のガラスカードです。カードの表示は「ボタンを自動で隠す」とは別で、「再生UIを表示」と「ガラスカードは常に表示する」の2設定だけで決まります。常時表示がOFFのときはカード専用のタイマーで4秒後に自動で消え、画面タップで再表示します。広告・未確定中はどちらでも隠れます。時計とガラスカードは直接ドラッグして位置を動かせ、ピンチ（2本指）で大きさも変えられます。1本指の場合は、時計やカードを長押ししてから上下にドラッグすると大きさが変わります。ガラスカードは右上の丸をドラッグしても大きさを変えられます。文字サイズ・日付の大きさ・ガラスカードの大きさに下限・上限はありません。数値入力か－／＋ボタンでいくらでも小さく・大きくできます。ボタンと再生バーは通常どおり操作できます。</div>
+    <div class="note">再生UIは左下のガラスカードです。カードの表示は「ボタンを自動で隠す」とは別で、「再生UIを表示」と「ガラスカードは常に表示する」の2設定だけで決まります。常時表示がOFFのときはカード専用のタイマーで4秒後に自動で消え、画面タップで再表示します。広告・未確定中はどちらでも隠れます。時計とガラスカードは直接ドラッグして位置を動かせ、ピンチ（2本指）で大きさも変えられます。1本指の場合は、時計やカードを長押ししてから上下にドラッグすると大きさが変わります。ガラスカードは右上隅（見た目なしの当たり判定）をドラッグしても大きさを変えられます。「ガラスの曇り具合」で背景のぼかしと濃さを調整できます（0で透明に近く、100で濃く曇ります）。文字サイズ・日付の大きさ・ガラスカードの大きさに下限・上限はありません。数値入力か－／＋ボタンでいくらでも小さく・大きくできます。ボタンと再生バーは通常どおり操作できます。</div>
     <div class="group-head">時計プリセット</div>
     <div id="preset-list"></div>
     <button id="add-preset" type="button">＋ プリセットを追加</button>
@@ -1069,7 +1070,7 @@
     letterSpacing: 1,
     volume: 100, font: "system", layoutOrder: "time-date", align: "center",
     showWeather: false, hq: true, showPlayer: true, playerAlwaysShow: false,
-    playerX: 0, playerY: 0, playerSize: 100
+    playerX: 0, playerY: 0, playerSize: 100, playerFrost: 50
   };
   var preset2Look = JSON.parse(JSON.stringify(defaultLook));
   preset2Look.size = 70; preset2Look.posY = -35; preset2Look.posX = -22;
@@ -1157,7 +1158,7 @@
     dateRatio: "r", gap: "g", dateWeight: "W", letterSpacing: "e",
     volume: "v", font: "f", layoutOrder: "l", align: "a",
     showWeather: "t", hq: "q", showPlayer: "U", playerAlwaysShow: "K",
-    playerX: "X", playerY: "Y", playerSize: "Z"
+    playerX: "X", playerY: "Y", playerSize: "Z", playerFrost: "F"
   };
   var CODE_KEYS_REV = {};
   for (var ck in CODE_KEYS) CODE_KEYS_REV[CODE_KEYS[ck]] = ck;
@@ -1315,6 +1316,19 @@
     var pui = document.getElementById("player-ui");
     if (pui) {
       pui.style.display = settings.showPlayer === false ? "none" : "";
+      // ガラスの曇り具合: 50が従来の見た目（blur18px / saturate1.5 / 背景濃度そのまま）
+      var frost = Number(settings.playerFrost);
+      if (!isFinite(frost)) frost = 50;
+      frost = Math.max(0, Math.min(100, frost));
+      var frostBlur = (frost * 0.36).toFixed(1);
+      var frostSat = (1 + frost / 100).toFixed(2);
+      var frostF = frost / 50;
+      var fa1 = Math.min(0.92, 0.42 * frostF).toFixed(3);
+      var fa2 = Math.min(0.85, 0.28 * frostF).toFixed(3);
+      var fa3 = Math.min(0.60, 0.10 * frostF).toFixed(3);
+      pui.style.webkitBackdropFilter = "blur(" + frostBlur + "px) saturate(" + frostSat + ")";
+      pui.style.backdropFilter = "blur(" + frostBlur + "px) saturate(" + frostSat + ")";
+      pui.style.background = "linear-gradient(160deg, rgba(var(--player-accent), " + fa1 + "), rgba(var(--player-accent2), " + fa2 + ") 70%), rgba(255,255,255," + fa3 + ")";
       applyCardPosition();
       // 常時表示ONならカード専用タイマーを止めて即戻す
       // （広告・未確定中は body.ad-mode のCSS !important が優先され隠れたまま）
@@ -1327,6 +1341,7 @@
     document.getElementById("val-playerx").textContent = Math.round(settings.playerX || 0);
     document.getElementById("val-playery").textContent = Math.round(settings.playerY || 0);
     document.getElementById("val-playersize").textContent = (settings.playerSize || 100) + "%";
+    document.getElementById("val-playerfrost").textContent = Math.round(isFinite(Number(settings.playerFrost)) ? Number(settings.playerFrost) : 50) + "%";
     tick();
   }
   function saveSettings() {
@@ -1361,6 +1376,7 @@
     if (snap.playerX === undefined) merged.playerX = settings.playerX || 0;
     if (snap.playerY === undefined) merged.playerY = settings.playerY || 0;
     if (snap.playerSize === undefined) merged.playerSize = settings.playerSize || 100;
+    if (snap.playerFrost === undefined) merged.playerFrost = isFinite(Number(settings.playerFrost)) ? Number(settings.playerFrost) : 50;
     merged.presets = settings.presets;
     merged.__migrations = settings.__migrations;
     merged.__version = SETTINGS_VERSION;
@@ -1402,6 +1418,7 @@
     document.getElementById("set-playerx").value = Math.round(settings.playerX || 0);
     document.getElementById("set-playery").value = Math.round(settings.playerY || 0);
     document.getElementById("set-playersize").value = settings.playerSize || 100;
+    document.getElementById("set-playerfrost").value = isFinite(Number(settings.playerFrost)) ? Number(settings.playerFrost) : 50;
     document.getElementById("set-blur").value = settings.blur;
     document.getElementById("set-dateratio").value = settings.dateRatio;
     document.getElementById("set-gap").value = settings.gap;
@@ -1558,6 +1575,7 @@
     saveSettings(); applySettings();
     if (!settings.playerAlwaysShow) scheduleCardAutoHide(true);
   });
+  bind("set-playerfrost", "playerFrost", function (el) { return Number(el.value); });
   bind("set-playerx", "playerX", function (el) { return Number(el.value); });
   bind("set-playery", "playerY", function (el) { return Number(el.value); });
   bind("set-blur", "blur", function (el) { return Number(el.value); });
