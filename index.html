@@ -641,6 +641,28 @@
     var el = document.getElementById("player-error");
     if (el) el.classList.remove("show");
   }
+  // 未確定ステータス表示（エラーバナーと共用）。黒画面のまま理由不明に
+  // ならないよう、未確定が続いたら状態・理由を小さく出す。
+  // playerError 表示中は上書きしない。
+  function showPlayerStatus(text) {
+    if (playerError) return;
+    var el = document.getElementById("player-error");
+    if (!el) return;
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.add("show");
+  }
+  // 未確定中の再生進行トラッキング（プレイリスト確定緩和用）。
+  // 同じ動画IDで再生位置が進んでいれば、getPlaylist() が返らなくても
+  // 本編が再生されている証拠として確定に使う。
+  var unconfCur = null;        // 未確定中に観測中の動画ID
+  var unconfFirstPos = -1;     // そのIDで最初に見た再生位置
+  var unconfSinceCur = 0;      // そのIDを見始めた壁時計時刻
+  var playlistRecoveryStage = 0; // 未確定プレイリストの段階的復旧の段数
+  function resetUnconfTracking() {
+    unconfCur = null;
+    unconfFirstPos = -1;
+    unconfSinceCur = 0;
+  }
   // 復旧用: 未確定が続いている開始時刻と、最後に再読み込みした時刻。
   // 長尺ライブで duration の報告値が変わると knownDurations と食い違い続け、
   // 黒画面のまま戻れなくなるため、時間経過で確定・再読み込みへ倒す。
@@ -736,6 +758,8 @@
     lastProgressAt = 0;
     freezeStage = 0;
     unconfirmedSince = Date.now();
+    resetUnconfTracking();
+    playlistRecoveryStage = 0;
     hidePlayerError();
     setAdMode(true);
     forceMute();
@@ -780,6 +804,27 @@
     if (!s.cur) return "pending"; // 空IDは確定とみなさない
     var inPlaylist = !!(s.playlistIds && s.playlistIds.indexOf(s.cur) >= 0);
     var isExpected = !!(s.expectedId && s.cur === s.expectedId);
+    // プレイリスト確定の緩和: 限定公開リスト等では getPlaylist() が
+    // null/空のまま返らず、短い曲は長尺条件にも届かず永遠に未確定
+    // （黒カバー）になる。再生位置が実際に進んでいれば本編再生の
+    // 証拠として確定させる。確定まではミュート維持（fail-closed）で、
+    // 既知の本編長と大きく違う場合（広告が本編IDで返るケース）は除く。
+    var durationMismatch = !!(s.knownDuration && s.dur > 0 &&
+      Math.abs(s.dur - s.knownDuration) > Math.max(2, s.knownDuration * 0.03));
+    if (s.expectedPlaylist && !durationMismatch &&
+        (s.state === 1 || s.state === 3)) {
+      var advanced = (s.progressSec >= 2) || (s.currentTime >= 3);
+      // リストIDが取れない場合は、広告（通常60秒以下）を本編と誤認して
+      // 音を出さないよう、60秒超（または長さ不明のライブ）のみ緩和する
+      if (advanced && (inPlaylist ||
+          ((!s.playlistIds || !s.playlistIds.length) &&
+           (s.dur === 0 || s.dur > 60)))) {
+        return "confirmed";
+      }
+      // リスト外IDでも、同じIDが45秒以上進み続けていれば広告ではなく
+      // 本編（リスト報告が古い/遷移を取りこぼしたケース）とみなす
+      if (advanced && s.sameCurMs >= 45000) return "confirmed";
+    }
     // 再生リスト内のIDなら、期待ID（リロード時に残った前曲ID等）と違っても本編。
     // これを先に見ないと曲が進んだ瞬間に広告判定で止まる。
     if (!inPlaylist && s.expectedId && !isExpected) return "ad"; // 旧ID・広告ID
@@ -823,6 +868,12 @@
     // でも確定させる（iOS自動再生ブロックでstate=2のまま黒画面になる対策。
     // 確定後にadCheckがplayVideoで再開を試みる）。
     if (inPlaylist && (s.state === 1 || s.state === 2 || s.state === 3)) {
+      return "confirmed";
+    }
+    // キュー止まり（state=5）が8秒続く場合も、リスト内IDなら本編の
+    // サムネイル表示として確定させる（黒カバーのままより再生ボタンで
+    // 開始できる方がよい。確定後にplayVideo再開も試みる）
+    if (inPlaylist && s.state === 5 && s.unconfirmedMs >= 8000) {
       return "confirmed";
     }
     // 初回確定は再生開始（state=1）を確認してから。確定済み同一IDの
@@ -897,6 +948,11 @@
     var dur = 0;
     var state = -1;
     var isLive = false;
+    var curPos = 0;
+    var playlistIds = null;
+    var playlistIndex = -1;
+    var progressSec = 0;
+    var sameCurMs = 0;
     if (player && typeof player.getVideoData === "function") {
       try {
         var data = player.getVideoData() || {};
@@ -904,11 +960,22 @@
         isLive = !!data.isLive;
         dur = (typeof player.getDuration === "function") ? (player.getDuration() || 0) : 0;
         state = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
-        var playlistIds = null;
-        var playlistIndex = -1;
+        if (typeof player.getCurrentTime === "function") {
+          curPos = player.getCurrentTime() || 0;
+        }
         if (expectedPlaylistId) {
           if (typeof player.getPlaylist === "function") playlistIds = player.getPlaylist();
           if (typeof player.getPlaylistIndex === "function") playlistIndex = player.getPlaylistIndex();
+        }
+        // 未確定中の再生進行を測る（同じIDで位置がどれだけ進んだか）
+        if (cur && cur === unconfCur) {
+          sameCurMs = Date.now() - unconfSinceCur;
+          if (curPos >= unconfFirstPos) progressSec = curPos - unconfFirstPos;
+          else { unconfFirstPos = curPos; } // 先頭へ戻ったら測り直し
+        } else if (cur) {
+          unconfCur = cur;
+          unconfFirstPos = curPos;
+          unconfSinceCur = Date.now();
         }
         result = evaluateContent({
           cur: cur, dur: dur, state: state,
@@ -917,6 +984,7 @@
           knownDuration: cur ? knownDurations[cur] : null,
           confirmedId: confirmedContentId,
           expectedPlaylist: !!expectedPlaylistId,
+          currentTime: curPos, progressSec: progressSec, sameCurMs: sameCurMs,
           unconfirmedMs: unconfirmedSince ? (Date.now() - unconfirmedSince) : 0
         });
       } catch (e) { result = "pending"; }
@@ -937,7 +1005,7 @@
       if (!wasConfirmed) applyCaptionsSoon();
       // 一時停止/バッファリングで止まっていたら再生再開を試みる。
       // 新規確定時（grace経由含む）は即時、確定済みの継続中は1分に1回まで
-      if ((state === 2 || state === 3) && player && typeof player.playVideo === "function" &&
+      if ((state === 2 || state === 3 || state === 5) && player && typeof player.playVideo === "function" &&
           (!wasConfirmed || Date.now() - lastResumeAttemptAt >= 60000)) {
         lastResumeAttemptAt = Date.now();
         try { player.playVideo(); } catch (e) {}
@@ -963,9 +1031,88 @@
       if (!unconfirmedSince) unconfirmedSince = Date.now();
       setAdMode(true);
       forceMute();
+      showUnconfirmedStatus(cur, state, curPos, playlistIds, playlistIndex, result);
+      maybeRecoverPlaylist(state);
       if (maybeRecoverSource()) return;
       scheduleAdCheck(250);
     }
+  }
+  // 未確定理由の小さなステータス表示。プレイリストは3秒、単体は10秒
+  // 以上未確定が続いたら出す（通常の切替で一瞬出るのを避ける）。
+  function showUnconfirmedStatus(cur, state, curPos, playlistIds, playlistIndex, result) {
+    if (!unconfirmedSince) return;
+    var elapsedSec = Math.floor((Date.now() - unconfirmedSince) / 1000);
+    if (expectedPlaylistId ? elapsedSec < 3 : elapsedSec < 10) return;
+    var stateNames = { "-1": "未開始", "0": "終了", "1": "再生中", "2": "一時停止",
+      "3": "バッファリング", "5": "キュー止まり" };
+    var reason;
+    if (!cur) reason = "動画ID未取得";
+    else if (state === 5) reason = "キュー止まり（再生開始待ち）";
+    else if (state === 2) reason = "一時停止中";
+    else if (state === -1) reason = "未開始";
+    else if (expectedPlaylistId && (!playlistIds || !playlistIds.length)) {
+      reason = "再生リストの曲ID一覧が取得できない";
+    } else if (expectedPlaylistId && playlistIds.indexOf(cur) < 0) {
+      reason = result === "ad" ? "リスト外の動画（広告/遷移中）" : "リスト外の動画";
+    } else if (state === 3) reason = "バッファリング中";
+    else reason = "本編確認中";
+    showPlayerStatus((expectedPlaylistId ? "再生リスト" : "動画") +
+      "確認中 " + elapsedSec + "秒: " + reason +
+      "（状態:" + (stateNames[state] || state) +
+      " 位置:" + Math.floor(curPos) + "秒" +
+      (expectedPlaylistId
+        ? " 曲:" + (playlistIndex >= 0 ? (playlistIndex + 1) : "?") +
+          "/" + (playlistIds && playlistIds.length ? playlistIds.length : "?")
+        : "") + "）");
+  }
+  // プレイリスト未確定の段階的復旧。従来は5分後の再読み込みまで
+  // 何もせず黒画面が続いたため、短い間隔で段階的に試す:
+  // 5秒 playVideo → 12秒 playVideo → 20秒 次曲 → 35秒 リスト再読み込み
+  // → 以後60秒ごとに次曲/再読み込みを交互に。beginContentWait は呼ばず
+  // 未確定タイマーと段数を保持する（リセットで無限に初段へ戻らない）。
+  function maybeRecoverPlaylist(state) {
+    if (!expectedPlaylistId || !player || !unconfirmedSince) return false;
+    var elapsed = Date.now() - unconfirmedSince;
+    var stageTimes = [5000, 12000, 20000, 35000];
+    var dueAt = playlistRecoveryStage < stageTimes.length
+      ? stageTimes[playlistRecoveryStage]
+      : 35000 + (playlistRecoveryStage - stageTimes.length + 1) * 60000;
+    if (elapsed < dueAt) return false;
+    var stage = playlistRecoveryStage++;
+    var listId = expectedPlaylistId;
+    var ids = null, idx = -1;
+    try { if (typeof player.getPlaylist === "function") ids = player.getPlaylist(); } catch (e) {}
+    try { if (typeof player.getPlaylistIndex === "function") idx = player.getPlaylistIndex(); } catch (e) {}
+    forceMute();
+    try {
+      if (stage < 2) {
+        // キュー止まり/一時停止/未開始なら再生を促す。再生中（広告かも
+        // しれない）には割り込まない
+        if (state !== 1 && typeof player.playVideo === "function") player.playVideo();
+      } else if (stage === 2 || stage % 2 === 0) {
+        // 次曲へ。indexが取れれば明示指定、取れなければ nextVideo、
+        // それも無ければ段数番目の曲から読み直す
+        resetUnconfTracking();
+        if (idx >= 0 && ids && ids.length) startPlaylist(listId, (idx + 1) % ids.length);
+        else if (typeof player.nextVideo === "function") {
+          player.nextVideo();
+          setTimeout(function () {
+            if (expectedPlaylistId !== listId) return;
+            try {
+              var st = player.getPlayerState();
+              if (st === -1 || st === 5 || st === 2) player.playVideo();
+            } catch (e) {}
+            forceMute();
+          }, 800);
+        } else startPlaylist(listId, stage - 1);
+      } else {
+        // リスト自体を読み直す（現在曲が分かればそこから）
+        resetUnconfTracking();
+        startPlaylist(listId, idx >= 0 ? idx : 0);
+      }
+    } catch (e) {}
+    forceMute();
+    return true;
   }
   // 未確定が5分以上続いたら期待ソースを再読み込みして復旧を試みる。
   // 一時停止/終了/空IDで止まっている場合もここで拾う。再読み込みは
