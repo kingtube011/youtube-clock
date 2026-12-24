@@ -415,13 +415,13 @@
     <div class="row"><label>ガラスカードは常に表示する</label><input type="checkbox" id="set-player-always"></div>
     <div class="row"><label>ガラスカード位置（横）</label><input type="range" id="set-playerx" min="-2" max="70" step="1"><span class="val" id="val-playerx"></span></div>
     <div class="row"><label>ガラスカード位置（縦）</label><input type="range" id="set-playery" min="-70" max="2" step="1"><span class="val" id="val-playery"></span></div>
-    <div class="row"><label>ガラスカードの大きさ（%）</label><input type="number" class="num-input" id="set-playersize" step="5" inputmode="decimal"><span class="val" id="val-playersize"></span></div>
-    <div class="note">再生UIは左下のガラスカードです。カードの表示は「ボタンを自動で隠す」とは別で、「再生UIを表示」と「ガラスカードは常に表示する」の2設定だけで決まります。常時表示がOFFのときはカード専用のタイマーで4秒後に自動で消え、画面タップで再表示します。広告・未確定中はどちらでも隠れます。時計とガラスカードは直接ドラッグして位置を動かせ、ピンチ（2本指）で大きさも変えられます。1本指の場合は、時計やカードを長押ししてから上下にドラッグすると大きさが変わります。ガラスカードは右上の丸をドラッグしても大きさを変えられます。文字サイズとガラスカードの大きさに下限・上限はありません（数値入力可）。ボタンと再生バーは通常どおり操作できます。</div>
+    <div class="row"><label>ガラスカードの大きさ（%・下限上限なし）</label><input type="number" class="num-input" id="set-playersize" step="5" inputmode="decimal"><span class="val" id="val-playersize"></span></div>
+    <div class="note">再生UIは左下のガラスカードです。カードの表示は「ボタンを自動で隠す」とは別で、「再生UIを表示」と「ガラスカードは常に表示する」の2設定だけで決まります。常時表示がOFFのときはカード専用のタイマーで4秒後に自動で消え、画面タップで再表示します。広告・未確定中はどちらでも隠れます。時計とガラスカードは直接ドラッグして位置を動かせ、ピンチ（2本指）で大きさも変えられます。1本指の場合は、時計やカードを長押ししてから上下にドラッグすると大きさが変わります。ガラスカードは右上の丸をドラッグしても大きさを変えられます。文字サイズ・日付の大きさ・ガラスカードの大きさに下限・上限はありません。数値入力か－／＋ボタンでいくらでも小さく・大きくできます。ボタンと再生バーは通常どおり操作できます。</div>
     <div class="group-head">時計プリセット</div>
     <div id="preset-list"></div>
     <button id="add-preset" type="button">＋ プリセットを追加</button>
     <div class="group-head">時計の見た目</div>
-    <div class="row"><label>文字サイズ（%）</label><input type="number" class="num-input" id="set-size" step="5" inputmode="decimal"><span class="val" id="val-size"></span></div>
+    <div class="row"><label>文字サイズ（%・下限上限なし）</label><input type="number" class="num-input" id="set-size" step="5" inputmode="decimal"><span class="val" id="val-size"></span></div>
     <div class="row"><label>文字の太さ</label>
       <select id="set-weight">
         <option value="100">極細</option><option value="200">細い</option>
@@ -434,7 +434,7 @@
         <option value="300">やや細い</option><option value="400">標準</option>
         <option value="600">太い</option><option value="800">極太</option>
       </select></div>
-    <div class="row"><label>日付の大きさ（時計比）</label><input type="range" id="set-dateratio" min="30" max="200" step="10"><span class="val" id="val-dateratio"></span></div>
+    <div class="row"><label>日付の大きさ（時計比%・下限上限なし）</label><input type="number" class="num-input" id="set-dateratio" step="5" inputmode="decimal"><span class="val" id="val-dateratio"></span></div>
     <div class="row"><label>文字色</label><input type="color" id="set-color"></div>
     <div class="row"><label>文字の不透明度</label><input type="range" id="set-opacity" min="30" max="100" step="5"><span class="val" id="val-opacity"></span></div>
     <div class="row"><label>文字の横間隔</label><input type="range" id="set-letterspacing" min="-2" max="20" step="1"><span class="val" id="val-letterspacing"></span></div>
@@ -1532,6 +1532,7 @@
   }
   bindSize("set-size", "size");
   bindSize("set-playersize", "playerSize");
+  bindSize("set-dateratio", "dateRatio");
   bind("set-weight", "weight", function (el) { return el.value; });
   bind("set-color", "color", function (el) { return el.value; });
   bind("set-opacity", "opacity", function (el) { return Number(el.value); });
@@ -1560,7 +1561,6 @@
   bind("set-playerx", "playerX", function (el) { return Number(el.value); });
   bind("set-playery", "playerY", function (el) { return Number(el.value); });
   bind("set-blur", "blur", function (el) { return Number(el.value); });
-  bind("set-dateratio", "dateRatio", function (el) { return Number(el.value); });
   bind("set-gap", "gap", function (el) { return Number(el.value); });
   bind("set-dateweight", "dateWeight", function (el) { return el.value; });
   bind("set-letterspacing", "letterSpacing", function (el) { return Number(el.value); });
@@ -1777,7 +1777,8 @@
     e.preventDefault();
     var v = touchPinchStartSize * touchDist(e) / touchPinchStartDist;
     if (!isFinite(v) || v <= 0) return;
-    v = Math.round(v * 10) / 10;
+    var vr = Math.round(v * 1000) / 1000;
+    if (vr > 0) v = vr;
     if (touchPinchTarget === "card") {
       settings.playerSize = v;
       applyCardPosition();
@@ -1861,7 +1862,8 @@
         if (resizeMode && e.pointerId === dragId) {
           var rv = resizeStartSize * Math.exp(-(e.clientY - resizeStartY) * 0.005);
           if (isFinite(rv) && rv > 0) {
-            settings.size = Math.round(rv * 10) / 10;
+            var rvr = Math.round(rv * 1000) / 1000;
+            settings.size = rvr > 0 ? rvr : rv;
             applySettings(); syncSizeUi();
             showResizeBadge("時計サイズ " + settings.size + "%（上下ドラッグ）");
           }
@@ -1873,7 +1875,8 @@
           var dist = Math.max(1, Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y));
           var v = pinchStartSize * dist / pinchStartDist;
           if (isFinite(v) && v > 0) {
-            settings.size = Math.round(v * 10) / 10;
+            var vr2 = Math.round(v * 1000) / 1000;
+            settings.size = vr2 > 0 ? vr2 : v;
             applySettings(); syncSizeUi();
           }
           e.preventDefault();
@@ -1923,7 +1926,8 @@
         e.preventDefault();
         var v = (settings.size || 100) * Math.exp(-e.deltaY * 0.0015);
         if (isFinite(v) && v > 0) {
-          settings.size = Math.round(v * 10) / 10;
+          var vr3 = Math.round(v * 1000) / 1000;
+          settings.size = vr3 > 0 ? vr3 : v;
           applySettings(); syncSizeUi(); saveSettings();
         }
       }, { passive: false });
@@ -2008,9 +2012,11 @@
         range.dispatchEvent(new Event("input", { bubbles: true }));
       }
       var minus = document.createElement("button");
+      minus.type = "button";
       minus.className = "step-btn"; minus.textContent = "−";
       minus.addEventListener("click", function () { step(-1); });
       var plus = document.createElement("button");
+      plus.type = "button";
       plus.className = "step-btn"; plus.textContent = "＋";
       plus.addEventListener("click", function () { step(1); });
       range.parentNode.insertBefore(minus, range);
@@ -2024,16 +2030,24 @@
     (function (input) {
       function step(dir) {
         var st = Number(input.step) || 1;
-        var v = (Number(input.value) || 0) + dir * st;
-        if (!(v > 0)) return;
-        input.value = Math.round(v * 10) / 10;
+        var cur = Number(input.value) || 0;
+        var v = cur + dir * st;
+        // 下限で止まらないよう、0以下になる場合は現在の半分まで小さくする
+        if (!(v > 0)) v = cur > 0 ? cur / 2 : st;
+        v = Math.round(v * 1000) / 1000;
+        if (!(v > 0)) v = cur / 2;
+        input.value = v;
         input.dispatchEvent(new Event("input", { bubbles: true }));
       }
       var minus = document.createElement("button");
+      minus.type = "button";
       minus.className = "step-btn"; minus.textContent = "−";
+      minus.setAttribute("aria-label", "小さくする");
       minus.addEventListener("click", function () { step(-1); });
       var plus = document.createElement("button");
+      plus.type = "button";
       plus.className = "step-btn"; plus.textContent = "＋";
+      plus.setAttribute("aria-label", "大きくする");
       plus.addEventListener("click", function () { step(1); });
       input.parentNode.insertBefore(minus, input);
       input.parentNode.insertBefore(plus, input.nextSibling);
@@ -2417,7 +2431,8 @@
     }
     function setCardSize(v) {
       if (!isFinite(v) || v <= 0) return;
-      settings.playerSize = Math.round(v * 10) / 10;
+      var vr = Math.round(v * 1000) / 1000;
+      settings.playerSize = vr > 0 ? vr : v;
       applyCardPosition();
       document.getElementById("set-playersize").value = settings.playerSize;
       document.getElementById("val-playersize").textContent = settings.playerSize + "%";
