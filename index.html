@@ -598,6 +598,11 @@
   function loadSource(input, opts) {
     var listId = extractPlaylistId(input);
     var vid = extractVideoId(input);
+    // watch URLに list=（RDミックス等の文脈）が付いているだけの通常動画は
+    // 単体動画として再生する。再生リストとして扱うのは /playlist URL、
+    // キュー方式リスト、または動画IDが無い場合のみ。
+    if (vid && listId && !queueIds(listId) &&
+        String(input).indexOf("/playlist") < 0) listId = null;
     if (!listId && !vid) return false;
     if (listId && queueIds(listId)) {
       // キュー方式: ID一覧を1曲ずつ再生（URLにv=があればその曲から、
@@ -615,11 +620,27 @@
       videoId = vid || videoId;
     } else {
       videoId = vid;
+      playlistErrorStreak = 0;
+      singleErrorRetries = 0;
       beginContentWait(vid, null);
       try { localStorage.setItem(STORAGE_KEY, vid); } catch (e) {}
       if (player && typeof player.loadVideoById === "function") {
-        player.loadVideoById({ videoId: vid });
         forceMute();
+        try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
+        try { player.loadVideoById({ videoId: vid }); } catch (e) {}
+        forceMute();
+        // 再生リストから戻した直後はキュー止まり（cued）になることがあるため促す
+        [400, 1200].forEach(function (ms) {
+          setTimeout(function () {
+            if (!player || expectedContentId !== vid || expectedPlaylistId) return;
+            try {
+              var st = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
+              if (st === -1 || st === 5 || st === 2) player.playVideo();
+            } catch (e) {}
+            forceMute();
+            scheduleAdCheck(0);
+          }, ms);
+        });
       }
     }
     return true;
@@ -2014,8 +2035,15 @@
 
   // 設定パネル
   var panel = document.getElementById("settings-panel");
+  var videoInputDirty = false;
+  document.getElementById("set-video").addEventListener("input", function () {
+    videoInputDirty = true;
+  });
   function syncPanel() {
-    document.getElementById("set-video").value = videoId;
+    videoInputDirty = false;
+    document.getElementById("set-video").value = expectedPlaylistId
+      ? "https://youtube.com/playlist?list=" + expectedPlaylistId
+      : videoId;
     renderPresets();
     document.getElementById("set-size").value = settings.size;
     document.getElementById("set-weight").value = settings.weight;
@@ -2053,12 +2081,15 @@
   }
   document.getElementById("settings-btn").addEventListener("click", function () {
     var card = document.getElementById("settings-card");
-    card.style.bottom = ""; card.style.maxHeight = ""; // キーボード対策の残りを戻す
+    card.style.top = ""; card.style.bottom = ""; card.style.maxHeight = ""; // キーボード対策の残りを戻す
     syncPanel(); panel.classList.add("open");
   });
   function closePanel() {
     var inputVal = document.getElementById("set-video").value;
-    if (inputVal && inputVal !== videoId) loadSource(inputVal);
+    // 未編集なら切替しない（再生リスト再生中に曲が進んだだけで
+    // 単体動画に戻ってしまうのを防ぐ）
+    if (videoInputDirty && inputVal) loadSource(inputVal);
+    videoInputDirty = false;
     panel.classList.remove("open");
     panel.classList.remove("previewing");
     scheduleAutoHide();
@@ -2120,32 +2151,45 @@
   (function () {
     var card = document.getElementById("settings-card");
     var vv = window.visualViewport;
-    if (!vv) return;
+    function restore() {
+      card.style.top = ""; card.style.bottom = ""; card.style.maxHeight = "";
+    }
+    function editing() {
+      var el = document.activeElement;
+      return panel.classList.contains("open") && el && panel.contains(el) &&
+        (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
+    }
     function adjust() {
-      if (!panel.classList.contains("open")) {
-        card.style.bottom = ""; card.style.maxHeight = "";
-        return;
-      }
-      var kb = window.innerHeight - vv.height - vv.offsetTop;
-      if (kb > 80) {
-        card.style.bottom = kb + "px";
-        card.style.maxHeight = Math.max(220, Math.round(vv.height * 0.92)) + "px";
-      } else {
-        card.style.bottom = ""; card.style.maxHeight = "";
+      if (!editing()) { restore(); return; }
+      // iOSホーム画面アプリでは innerHeight 自体が縮んでキーボード高さを
+      // 計算できないことがあるため、見えている範囲（visualViewport）の
+      // 上端にシートを固定し、その高さ内に収める
+      var top = vv ? vv.offsetTop : 0;
+      var h = vv ? vv.height : window.innerHeight;
+      card.style.top = Math.round(top + 8) + "px";
+      card.style.bottom = "auto";
+      card.style.maxHeight = Math.max(200, Math.round(h - 16)) + "px";
+    }
+    function scrollFieldIntoCard(el) {
+      if (!el) return;
+      var cr = card.getBoundingClientRect();
+      var er = el.getBoundingClientRect();
+      if (er.top < cr.top + 8 || er.bottom > cr.bottom - 8) {
+        card.scrollTop += er.top - cr.top - 60;
       }
     }
-    vv.addEventListener("resize", adjust);
-    vv.addEventListener("scroll", adjust);
+    if (vv) {
+      vv.addEventListener("resize", adjust);
+      vv.addEventListener("scroll", adjust);
+    }
+    window.addEventListener("resize", adjust);
     panel.addEventListener("focusin", function (e) {
       var el = e.target;
-      setTimeout(function () {
-        adjust();
-        if (el && typeof el.scrollIntoView === "function") {
-          try { el.scrollIntoView({ block: "center" }); } catch (err) {}
-        }
-      }, 80);
+      [80, 350, 700].forEach(function (ms) {
+        setTimeout(function () { adjust(); scrollFieldIntoCard(el); }, ms);
+      });
     });
-    panel.addEventListener("focusout", function () { setTimeout(adjust, 80); });
+    panel.addEventListener("focusout", function () { setTimeout(adjust, 120); });
   })();
   document.getElementById("reset-settings").addEventListener("click", function () {
     settings = migrateSettings({}, defaults);
