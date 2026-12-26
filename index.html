@@ -596,52 +596,38 @@
     return null;
   }
   function loadSource(input, opts) {
-    var listId = extractPlaylistId(input);
+    // 2026-12-26: 再生リスト対応を廃止し、単体動画・ライブのみ再生する。
+    // list=付きURLは動画IDがあればその動画を単体再生し、動画IDが無ければ
+    // 現在の再生を壊さず理由を表示する（真っ暗にしない）。
     var vid = extractVideoId(input);
-    // watch URLに list=（RDミックス等の文脈）が付いているだけの通常動画は
-    // 単体動画として再生する。再生リストとして扱うのは /playlist URL、
-    // キュー方式リスト、または動画IDが無い場合のみ。
-    if (vid && listId && !queueIds(listId) &&
-        String(input).indexOf("/playlist") < 0) listId = null;
-    if (!listId && !vid) return false;
-    if (listId && queueIds(listId)) {
-      // キュー方式: ID一覧を1曲ずつ再生（URLにv=があればその曲から、
-      // 無ければ保存済みの続き位置から）
-      try { localStorage.setItem(STORAGE_KEY, "list:" + listId); } catch (e) {}
-      var qIds = queueIds(listId);
-      var qIdx = vid ? qIds.indexOf(vid) : -1;
-      startQueuePlaylist(listId, qIdx >= 0 ? qIdx : undefined);
-    } else if (listId) {
-      // 切替の最初にミュートし、本編確認まで解除しない（fail-closed）
-      playlistErrorStreak = 0;
-      beginContentWait(null, listId);
-      try { localStorage.setItem(STORAGE_KEY, "list:" + listId); } catch (e) {}
-      startPlaylist(listId, 0);
-      videoId = vid || videoId;
-    } else {
-      videoId = vid;
-      playlistErrorStreak = 0;
-      singleErrorRetries = 0;
-      beginContentWait(vid, null);
-      try { localStorage.setItem(STORAGE_KEY, vid); } catch (e) {}
-      if (player && typeof player.loadVideoById === "function") {
-        forceMute();
-        try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
-        try { player.loadVideoById({ videoId: vid }); } catch (e) {}
-        forceMute();
-        // 再生リストから戻した直後はキュー止まり（cued）になることがあるため促す
-        [400, 1200].forEach(function (ms) {
-          setTimeout(function () {
-            if (!player || expectedContentId !== vid || expectedPlaylistId) return;
-            try {
-              var st = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
-              if (st === -1 || st === 5 || st === 2) player.playVideo();
-            } catch (e) {}
-            forceMute();
-            scheduleAdCheck(0);
-          }, ms);
-        });
+    if (!vid) {
+      if (extractPlaylistId(input)) {
+        showPlayerStatus("再生リストには対応していません。動画のURLを送ってください");
       }
+      return false;
+    }
+    videoId = vid;
+    playlistErrorStreak = 0;
+    singleErrorRetries = 0;
+    beginContentWait(vid, null);
+    try { localStorage.setItem(STORAGE_KEY, vid); } catch (e) {}
+    if (player && typeof player.loadVideoById === "function") {
+      forceMute();
+      try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
+      try { player.loadVideoById({ videoId: vid }); } catch (e) {}
+      forceMute();
+      // キュー止まり（cued）になることがあるため再生を促す
+      [400, 1200].forEach(function (ms) {
+        setTimeout(function () {
+          if (!player || expectedContentId !== vid || expectedPlaylistId) return;
+          try {
+            var st = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
+            if (st === -1 || st === 5 || st === 2) player.playVideo();
+          } catch (e) {}
+          forceMute();
+          scheduleAdCheck(0);
+        }, ms);
+      });
     }
     return true;
   }
@@ -654,9 +640,14 @@
     try {
       var raw = localStorage.getItem(STORAGE_KEY) || "";
       if (raw.indexOf("list:") === 0) {
-        window.__initialPlaylist = raw.slice(5);
-        var qIds0 = queueIds(window.__initialPlaylist);
-        if (qIds0 && qIds0.length) return qIds0[queueSavedIndex(window.__initialPlaylist)];
+        // 保存済み再生リストは単体へ移行する。既知リストは保存位置の曲を
+        // 単体再生し、未知リストは既定動画へ。設定・プリセットは保持する。
+        var savedListId = raw.slice(5);
+        var qIds0 = queueIds(savedListId);
+        var migratedId = (qIds0 && qIds0.length)
+          ? qIds0[queueSavedIndex(savedListId)] : DEFAULT_VIDEO_ID;
+        try { localStorage.setItem(STORAGE_KEY, migratedId); } catch (e) {}
+        return migratedId;
       }
       var saved = extractVideoId(raw);
       if (saved) return saved;
@@ -669,13 +660,8 @@
   // 「広告を検知してミュート」ではなく「本編が確認できるまでミュート維持、
   // 確認後にだけ解除」。YouTube APIに広告イベントはないため推定だが、
   // 不確定な間は常に無音＋時計のみ表示に倒す。広告ブロックはしない。
-  var expectedContentId = (window.__initialPlaylist && !queueIds(window.__initialPlaylist))
-    ? null : videoId;
-  var expectedPlaylistId = window.__initialPlaylist || null;
-  if (expectedPlaylistId && queueIds(expectedPlaylistId)) {
-    queueListId = expectedPlaylistId;
-    queueIndex = queueSavedIndex(expectedPlaylistId);
-  }
+  var expectedContentId = videoId;
+  var expectedPlaylistId = null; // 再生リスト対応廃止（2026-12-26）
   var contentConfirmed = false;   // 現在の本編を確認済みか
   var confirmedContentId = null;  // 確認済み本編のID
   var contentGeneration = 0;      // 切替世代（古いチェック結果を破棄）
@@ -816,16 +802,11 @@
   // 動画/再生リスト切替・ループ再開の入口: 世代を進め、未確定に戻して即ミュート
   function beginContentWait(expId, expListId) {
     contentGeneration++;
-    // キュー再生中は期待ID＝現在の曲ID（単体動画として本編判定する）。
-    // 別ソースへの切替（expListIdがキューリストでない）でキューを解除。
-    if (queueListId && expListId === queueListId) {
-      if (!expId) expId = queueIds(queueListId)[queueIndex];
-    } else if (queueListId) {
-      queueListId = null;
-      if (queueSkipTimer) { clearTimeout(queueSkipTimer); queueSkipTimer = null; }
-    }
-    expectedContentId = expId || null;
-    expectedPlaylistId = expListId || null;
+    // 再生リスト対応廃止: expListIdは無視し、常に単体動画として判定する。
+    queueListId = null;
+    if (queueSkipTimer) { clearTimeout(queueSkipTimer); queueSkipTimer = null; }
+    expectedContentId = expId || videoId || null;
+    expectedPlaylistId = null;
     contentConfirmed = false;
     confirmedContentId = null;
     playerError = false;
@@ -1430,17 +1411,7 @@
           e.target.mute();
           try { if (typeof settings !== "undefined" && settings) e.target.setVolume(settings.volume); } catch (err) {}
           applyCaptionsSoon(e.target);
-          if (queueListId && queueIds(queueListId)) {
-            // 起動時保存分・準備前に指定された分とも、保存位置の続きから
-            startQueuePlaylist(queueListId, queueIndex);
-          } else if (window.__initialPlaylist && queueIds(window.__initialPlaylist)) {
-            startQueuePlaylist(window.__initialPlaylist); // 保存位置の続きから
-          } else if (window.__initialPlaylist) {
-            playlistErrorStreak = 0;
-            startPlaylist(window.__initialPlaylist, 0);
-          } else {
-            e.target.playVideo();
-          }
+          e.target.playVideo();
           scheduleAdCheck(0);
         },
         onApiChange: function (e) {
@@ -2790,7 +2761,7 @@
   // 遠隔同期の判定（純関数）。戻り値: "apply" | "record" | "defer" | "skip"
   // sync: {url, updatedAt} / appliedAtMs: 適用済みupdatedAtのms（無ければ0）
   // curVid/curList: 現在再生中の動画ID/再生リストID
-  function evaluateSync(sync, appliedAtMs, curVid, curList, hasQueryV) {
+  function evaluateSync(sync, appliedAtMs, curVid, curList, hasQueryV, healthy) {
     if (hasQueryV) return "skip"; // ?v= 指定が最優先
     if (!sync || typeof sync !== "object") return "skip";
     var url = String(sync.url || "").trim();
@@ -2801,9 +2772,11 @@
     var updatedMs = Date.parse(String(sync.updatedAt || ""));
     if (!isFinite(updatedMs) || updatedMs <= 0) return "skip";
     if (updatedMs <= (appliedAtMs || 0)) return "skip"; // 適用済み以前は上書きしない（手動維持）
-    var same = listId ? (listId === curList)
-                      : (vid === curVid && !curList);
-    if (same) return "record"; // 同じURLなら切り替えず適用済み記録だけ
+    if (!vid) return "record"; // 再生リストのみ: 対応廃止のため記録だけして理由を表示
+    var same = (vid === curVid && !curList);
+    // 同じ動画の再送でも、本編未確定・真っ暗・停止中（healthyでない）なら
+    // 強制的に再読み込み再生する。正常再生中だけ記録のみで済ませる。
+    if (same && healthy) return "record";
     return "apply";
   }
   /*SYNC-END*/
@@ -2824,8 +2797,17 @@
       .then(function (res) { return res && res.ok ? res.json() : null; })
       .then(function (sync) {
         if (!sync) return;
+        var syncState = -1;
+        try {
+          if (player && typeof player.getPlayerState === "function") {
+            syncState = player.getPlayerState();
+          }
+        } catch (e) {}
+        var syncHealthy = !!(contentConfirmed && !adMode &&
+          confirmedContentId && confirmedContentId === videoId &&
+          (syncState === 1 || syncState === 3));
         var decision = evaluateSync(sync, syncAppliedAtMs(), videoId,
-          expectedPlaylistId, syncHasQueryV);
+          expectedPlaylistId, syncHasQueryV, syncHealthy);
         if (decision === "skip" || decision === "defer") return;
         if (!window.__playerReady) {
           // プレイヤー準備前は適用を保留して短い間隔で再確認
@@ -2834,6 +2816,9 @@
         }
         if (decision === "record") {
           try { localStorage.setItem(SYNC_APPLIED_KEY, String(sync.updatedAt)); } catch (e) {}
+          if (!extractVideoId(String(sync.url || ""))) {
+            showPlayerStatus("再生リストには対応していません。動画のURLを送ってください");
+          }
           return;
         }
         if (loadSource(String(sync.url).trim(), { sync: true })) {
@@ -2887,9 +2872,15 @@
     saveSettings(); syncPanel(); applySettings();
     if (payload.video) {
       var v = String(payload.video);
-      if (v.indexOf("list:") === 0) v = "https://www.youtube.com/playlist?list=" + v.slice(5);
-      document.getElementById("set-video").value = v;
-      loadSource(v);
+      if (v.indexOf("list:") === 0) {
+        var codeListId = v.slice(5);
+        var codeIds = queueIds(codeListId);
+        v = (codeIds && codeIds.length) ? codeIds[queueSavedIndex(codeListId)] : "";
+      }
+      if (v) {
+        document.getElementById("set-video").value = v;
+        loadSource(v);
+      }
     }
     alert("設定を読み込みました");
   });
