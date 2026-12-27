@@ -707,8 +707,10 @@
     el.classList.add("show");
   }
   // 再生停止の見張り: 再生位置 getCurrentTime() の進行だけを見る。
-  // 8秒進まなければ再生を促し、20秒進まなければ送られた動画を
-  // 再読み込みする。自分で一時停止したときと再生終了後は対象外。
+  // 見張りは長めにする（2026-12-27、真輝の指示。短いと再読み込みの
+  // たびに広告が入ってしまうため）: 再生中でない状態で15秒進まなければ
+  // 再生を促し、60秒進まなければ送られた動画を再読み込みする。
+  // 自分で一時停止したときと再生終了後は対象外。
   var progressVideoId = null;   // 監視対象の動画ID
   var lastProgressTime = -1;    // 最後に見た再生位置（秒）
   var lastProgressAt = Date.now(); // 再生が進んでいた／読み込み始めた時刻
@@ -954,26 +956,26 @@
   //     playbackEnded, playerError, otherPlaying}
   // otherPlaying: 送られた動画とは別のもの（広告など）が再生中。
   // 広告中は本編の再生位置が進まないことがあるため、再生中（state=1）
-  // の間は位置が止まっていても広告の可能性を優先し、90秒止まり続けた
-  // ときだけ再読み込みする（20秒で再読み込みすると広告が終わる前に
-  // 読み直して、また広告から始まる無限ループになる）。
+  // の間は位置が止まっていても広告の可能性を優先し、10分止まり続けた
+  // ときだけ再読み込みする（短い間隔で再読み込みすると、そのたびに
+  // 広告が入ってしまう）。
   function evaluateStall(s) {
     if (s.userPaused || s.playbackEnded || s.playerError) return "skip";
     if (s.otherPlaying) return "ok";
     if (s.state === 1) {
-      return (s.stalledMs >= 90000 && s.sinceReloadMs >= 20000)
+      return (s.stalledMs >= 600000 && s.sinceReloadMs >= 60000)
         ? "reload" : "ok";
     }
-    if (s.stalledMs >= 20000 && s.sinceReloadMs >= 20000) return "reload";
-    if (s.stalledMs >= 8000 && s.freezeStage < 1) return "play";
+    if (s.stalledMs >= 60000 && s.sinceReloadMs >= 60000) return "reload";
+    if (s.stalledMs >= 15000 && s.freezeStage < 1) return "play";
     return "ok";
   }
   /*STALL-EVAL-END*/
   // 再生が止まったことだけを見張る。動画の確認はしないので、広告も
   // そのまま流れ、再生が始まればすぐ音も出る。再生中でない状態で
-  // 位置が8秒進まなければ再生を促し、20秒進まなければ送られた動画を
+  // 位置が15秒進まなければ再生を促し、60秒進まなければ送られた動画を
   // 再読み込みする（通常動画は止まった位置付近から、ライブは
-  // ライブエッジから）。再生中は広告の可能性があるため90秒待つ。
+  // ライブエッジから）。再生中は広告の可能性があるため10分待つ。
   function playbackWatch(gen) {
     if (gen !== playbackGeneration) return; // 古い世代の結果は破棄
     if (!player || typeof player.getPlayerState !== "function") {
@@ -1001,7 +1003,7 @@
       // 止まっていた分を持ち越さず、停止の数え直しをここから始める。
       // そうしないと広告が終わった瞬間に再読み込みして次の広告になる。
       if (lastWatchState === 1 && state !== 1 &&
-          now - lastProgressAt >= 20000) {
+          now - lastProgressAt >= 15000) {
         lastProgressAt = now;
         freezeStage = 0;
       }
