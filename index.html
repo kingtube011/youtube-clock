@@ -27,7 +27,9 @@
     width: max(100vw, 177.78vh);
     height: max(56.25vw, 100vh);
     transform: translate(-50%, -50%);
-    pointer-events: none;
+    /* 広告のスキップボタン（右下）を押せるよう iframe へタップを通す。
+       それ以外の場所は #tap-catcher が受けて通常のタップ動作にする */
+    pointer-events: auto;
   }
   #player-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
   /* 高画質モード: 描画サイズを2倍にして縮小表示し、大きい画面と判断させる */
@@ -40,6 +42,16 @@
     position: fixed; inset: 0;
     background: rgba(0, 0, 0, 0.35);
     pointer-events: none;
+  }
+  #bg-image { pointer-events: none; }
+  /* 画面タップの受け皿。右下の広告スキップボタンがある一角だけ
+     空けて iframe にタップを通し、それ以外はここで受けて
+     ボタン・カードの再表示など通常動作にする */
+  #tap-catcher {
+    position: fixed; inset: 0; z-index: 1;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 110px),
+      calc(100% - 190px) calc(100% - 110px),
+      calc(100% - 190px) 100%, 0 100%);
   }
   /* 字幕マスク: iOSで字幕モジュール操作が効かない場合の確実な回避。
      iframe内の字幕はCSSで消せないため、下部をグラデーション帯で覆う */
@@ -372,6 +384,7 @@
 <div id="player-wrap"><div id="player"></div></div>
 <div id="bg-image" style="position:fixed;inset:0;background-size:cover;background-position:center;display:none"></div>
 <div id="overlay"></div>
+<div id="tap-catcher"></div>
 <div id="caption-mask"></div>
 <div id="clock-box">
   <div id="time">--:--</div>
