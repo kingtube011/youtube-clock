@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-5000">
+<meta name="app-build" content="20261230-5100">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -1430,6 +1430,8 @@
   var pageWasHidden = false;    // ページ復帰（visibilitychange/pageshow）判定用
   var resumeAttemptedThisReturn = false; // 同じ復帰で促しを繰り返さない
   var diagLastResume = "-";     // 診断用: 直近のページ復帰判定
+  var diagLastZeroReset = "-";  // 診断用: 直近で0に戻した理由
+  var emptyIdAdvancedSince = 0; // 動画ID空のまま位置が進み始めた時刻
   function setPlaybackState(next, reason) {
     if (next) playbackState = next;
     diagStateReason = reason || "-";
@@ -1465,7 +1467,7 @@
   // テスト表示: 広告判定中（AD_PLAYING・別動画ID再生・弱い判定）は
   // 左サムネをオレンジにし、判定が外れたら通常表示へ戻す。表示のみ。
   function updateAdThumbTest() {
-    var on = adGuardActive();
+    var on = adGuardActive() || pendingAdSuspected; // 判定保留（初期広告等）もオレンジ
     if (on === adThumbTestOn) return;
     adThumbTestOn = on;
     var el = document.getElementById("player-thumb-wrap");
@@ -1688,6 +1690,7 @@
   }
   function requestSeek(seconds, reason, user) {
     diagOperationSource = reason || "seek";
+    if (seconds === 0) diagLastZeroReset = "seek0:" + (reason || "seek");
     if (adGuardActive()) return false; // 広告中はseek禁止（明示操作含む）
     if (!player || typeof player.seekTo !== "function") return false;
     try { player.seekTo(seconds, true); } catch (e) { return false; }
@@ -1695,6 +1698,7 @@
   }
   function requestLoadVideo(videoIdToLoad, reason, startSeconds, user) {
     diagOperationSource = reason || "load";
+    if (!(startSeconds > 0)) diagLastZeroReset = "load0:" + (reason || "load");
     if (adGuardActive() && !user) return false;
     if (!player || typeof player.loadVideoById !== "function") return false;
     contentConfirmed = false;
@@ -1906,6 +1910,7 @@
     lastInitialPlayAt = 0;
     progressVideoId = null;
     lastProgressTime = -1;
+    emptyIdAdvancedSince = 0;
     lastProgressAt = Date.now();
     lastProgressObservedAt = 0;
     lastAdvancedAt = 0;
@@ -2205,6 +2210,21 @@
         if (pendingUnmute && !muted) {
           maybeUnmute("content-confirmed");
         }
+      } else if (advanced && !cur && !sawOtherPlaying &&
+          !suspectedAdPlaying && !pendingAdSuspected) {
+        // getVideoData().video_id が空のまま位置だけ進む形式では、
+        // 本編確認が永遠に成立せず無音のまま終わってループする。
+        // 空IDで2秒以上連続して進んだら本編とみなして解除する
+        // （広告中は通常、本編位置が凍結するか別IDが返る）。
+        if (!emptyIdAdvancedSince) emptyIdAdvancedSince = now;
+        if (now - emptyIdAdvancedSince >= 2000) {
+          contentConfirmed = true;
+          initialPlayPending = false;
+          adActiveNow = false;
+          quickResumeUntil = 0;
+          setPlaybackState(PlaybackState.CONTENT_CONFIRMED, "content-advanced-empty-id");
+          if (pendingUnmute && !muted) maybeUnmute("content-confirmed");
+        }
       } else if (!otherPlaying && lastProgressTime >= 0 &&
           now - lastProgressAt >= 3000) {
         if (contentConfirmed) {
@@ -2218,6 +2238,7 @@
           pendingAdSuspected = true;
         }
       }
+      if (!advanced || otherPlaying) emptyIdAdvancedSince = 0;
       if (advanced || lastProgressTime < 0 || otherPlaying) {
         lastProgressTime = t;
         progressVideoId = cur || expectedContentId;
@@ -2227,7 +2248,7 @@
       // （advanced）を条件にすると、位置報告が止まるライブ等で
       // pendingUnmute が残り続けるため、再生中表示だけで試みる。
       // 弱い広告判定中は maybeUnmute 側のガードで解除しない。
-      if (!muted && contentConfirmed && cur === expectedContentId &&
+      if (!muted && contentConfirmed && (!cur || cur === expectedContentId) &&
           now >= unmuteBlockedUntil &&
           now - lastAudioFixAt >= 2000) {
         var needFix = audioFixNeeded || pendingUnmute;
@@ -2457,7 +2478,10 @@
             try {
               var endDur = (typeof e.target.getDuration === "function") ? (e.target.getDuration() || 0) : 0;
               var endCur = (typeof e.target.getCurrentTime === "function") ? (e.target.getCurrentTime() || 0) : 0;
-              if (!(endDur > 0 && endCur >= endDur - 3)) {
+              if (!(contentConfirmed && endedId && expectedContentId &&
+                    endedId === expectedContentId &&
+                    Date.now() >= adCooldownUntil &&
+                    endDur > 0 && endCur >= endDur - 3)) {
                 // 本編の終わりと確認できないENDED（広告終了・尺不明等）。
                 // seekTo(0)は再読み込み相当で次の広告を引くため絶対に
                 // しない。広告を見ていた場合だけ促し期間へ。
@@ -2477,7 +2501,12 @@
             }
             if (!expectedPlaylistId || atPlaylistEnd) {
               // ループ再開も切替として扱い、停止の見張りを数え直す
+              var keepCooldownUntil = adCooldownUntil;
+              var keepAdSeenAt = lastAdSeenAt;
               beginPlaybackWatch(expectedPlaylistId ? null : expectedContentId, expectedPlaylistId);
+              adCooldownUntil = keepCooldownUntil;
+              lastAdSeenAt = keepAdSeenAt;
+              diagLastZeroReset = "loop:ended";
               pendingUnmute = true;
               if (expectedPlaylistId) {
                 requestPlaylistCommand("playVideoAt", 0, "loop");
@@ -4374,7 +4403,8 @@
         "\n促し: " + diagNudgeCount + "回 / 再読み込み: " + diagReloadCount +
         "回 / 直近: " + diagLastAction +
         " / 初期再生: " + (initialPlayPending ? "未再生(" + initialPlayAttempts + "回促し)" : "再生済み") +
-        " / ページ復帰: " + diagLastResume;
+        " / ページ復帰: " + diagLastResume +
+        "\n0戻し直近: " + diagLastZeroReset;
       if (diagEl.textContent !== diagText) diagEl.textContent = diagText;
     }
     var hasPlaylist = !!expectedPlaylistId;
