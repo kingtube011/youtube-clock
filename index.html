@@ -672,7 +672,10 @@
     } catch (e) {}
     try {
       var saved = JSON.parse(localStorage.getItem("youtube-clock-settings") || "{}");
-      return !!(saved && saved.bgPlayMode);
+      if (saved && saved.__migrations && saved.__migrations.bgPlayDefaultOn) {
+        return !!saved.bgPlayMode;
+      }
+      return true; // 移行前・未設定はONが基本スタンス
     } catch (e) { return false; }
   }
   function enterBgStandby(vid) {
@@ -681,6 +684,16 @@
     playbackEnded = false;
     expectedContentId = vid || videoId;
     expectedPlaylistId = null;
+    queueListId = null;
+    if (typeof singleRetryTimer !== "undefined" && singleRetryTimer) {
+      clearTimeout(singleRetryTimer); singleRetryTimer = null;
+    }
+    if (typeof queueSkipTimer !== "undefined" && queueSkipTimer) {
+      clearTimeout(queueSkipTimer); queueSkipTimer = null;
+    }
+    if (typeof playlistSkipTimer !== "undefined" && playlistSkipTimer) {
+      clearTimeout(playlistSkipTimer); playlistSkipTimer = null;
+    }
     hidePlayerError();
     if (player && typeof player.pauseVideo === "function") {
       try { player.pauseVideo(); } catch (e) {}
@@ -735,6 +748,7 @@
       // キュー止まり（cued）になることがあるため再生を促す
       [400, 1200].forEach(function (ms) {
         setTimeout(function () {
+          if (bgStandby) return; // bgモードへ切替済みなら再生を促さない
           if (!player || expectedContentId !== vid || expectedPlaylistId) return;
           try {
             var st = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
@@ -952,6 +966,7 @@
     var wantId = videoId;
     [400, 1200].forEach(function (ms) {
       setTimeout(function () {
+        if (bgStandby) return;
         if (!player || !isQueueMode() || expectedContentId !== wantId) return;
         try {
           var st = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
@@ -988,6 +1003,7 @@
     muteForAutoplay();
     [400, 1200].forEach(function (ms) {
       setTimeout(function () {
+        if (bgStandby) return;
         if (!player || expectedPlaylistId !== listId) return;
         try {
           var st = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
@@ -1244,6 +1260,7 @@
         },
         onStateChange: function (e) {
           applyCaptions(e.target);
+          if (bgStandby) return; // 表示のみ: 終了・ループ再開でも再生しない
           if (e.data === YT.PlayerState.PLAYING || e.data === YT.PlayerState.BUFFERING) {
             applyCaptionsSoon(e.target);
           }
@@ -1294,6 +1311,12 @@
           // 単体動画は最大3回まで再読み込みで再試行する。
           var code = (e && e.data != null) ? e.data : "?";
           muteForAutoplay();
+          if (bgStandby) {
+            // 表示のみの間はエラー再試行で再生を始めない
+            showPlayerError(code, "再生ボタンを押すと再生します");
+            playerError = true;
+            return;
+          }
           if (isQueueMode() && player) {
             // 埋め込み禁止（101/150）等の曲は次曲へスキップ。全曲まで
             // 試行可だが、高速スキップで止まらないよう間隔を空ける。
@@ -1500,7 +1523,7 @@
     letterSpacing: 1,
     volume: 100, font: "system", layoutOrder: "time-date", align: "center",
     showWeather: false, hq: true, showPlayer: true, playerAlwaysShow: false,
-    playerX: 0, playerY: 0, playerSize: 100, playerFrost: 50, captions: false, captionMask: false, bgPlayMode: false
+    playerX: 0, playerY: 0, playerSize: 100, playerFrost: 50, captions: false, captionMask: false, bgPlayMode: true
   };
   var preset2Look = JSON.parse(JSON.stringify(defaultLook));
   preset2Look.size = 70; preset2Look.posY = -35; preset2Look.posX = -22;
@@ -1573,6 +1596,17 @@
       s.presets[1].name = "プリセット2";
       s.presets[1].snapshot = cloneJson(preset2Look);
       mig.clockPresetV2 = true;
+    }
+    // バックグラウンド再生モードを基本スタンスに（2026-12-30）:
+    // 既存端末でも初回だけONにし、以後は真輝のOFF選択を尊重する。
+    // プリセット適用でOFFに戻らないようスナップショットも一度だけ揃える。
+    if (opts && opts.local && !mig.bgPlayDefaultOn) {
+      s.bgPlayMode = true;
+      for (var b = 0; b < s.presets.length; b++) {
+        var bsnap = s.presets[b].snapshot;
+        if (bsnap && typeof bsnap === "object") bsnap.bgPlayMode = true;
+      }
+      mig.bgPlayDefaultOn = true;
     }
     mig.presetDynamic = true;
     s.__migrations = mig;
@@ -1996,9 +2030,12 @@
   })();
   document.getElementById("reset-settings").addEventListener("click", function () {
     var wasBgMode = !!settings.bgPlayMode;
+    var prevMig = settings.__migrations || {};
     settings = migrateSettings({}, defaults);
+    settings.__migrations = prevMig;
+    settings.__migrations.bgPlayDefaultOn = true; // リセット後も移行を再実行しない
     saveSettings(); syncPanel(); applySettings();
-    if (wasBgMode) handleBgModeChange(false);
+    if (!!settings.bgPlayMode !== wasBgMode) handleBgModeChange(!!settings.bgPlayMode);
   });
 
   function bind(id, key, parse) {
@@ -2725,7 +2762,10 @@
       alert("設定コードの形式が違います"); return;
     }
     var wasBgMode2 = !!settings.bgPlayMode;
+    var prevMig2 = settings.__migrations || {};
     settings = migrateSettings(payload.settings, defaults);
+    settings.__migrations = prevMig2;
+    settings.__migrations.bgPlayDefaultOn = true; // 読み込んだOFFを次回起動で上書きしない
     saveSettings(); syncPanel(); applySettings();
     if (!!settings.bgPlayMode !== wasBgMode2) handleBgModeChange(!!settings.bgPlayMode);
     if (payload.video) {
