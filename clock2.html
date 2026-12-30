@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-4300">
+<meta name="app-build" content="20261230-4400">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -1277,16 +1277,22 @@
       try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
       try { player.loadVideoById({ videoId: vid }); } catch (e) {}
       unmuteSoon("new-video");
-      // キュー止まり（cued）になることがあるため再生を1回だけ促す。
-      // 広告中（preroll含む）は触らない。
+      // キュー止まり（cued）になることがあるため再生を促す。
+      // 別動画（広告）の再生を見ている間だけ触らない。本編がまだ
+      // 一度も進んでいない初期状態では、位置凍結による弱い広告判定
+      // （suspectedAdPlaying）で塞がない（塞ぐと自動再生が始まらない）。
+      // 以降の促しは見張りの初期再生促し（間隔・上限あり）が担う。
       [1500].forEach(function (ms) {
         setTimeout(function () {
           if (bgStandby || userPaused || playbackEnded || playerError) return;
-          if (adGuardActive()) return;
+          if (sawOtherPlaying) return; // 強い広告判定中は完全無操作
           if (!player || expectedContentId !== vid || expectedPlaylistId) return;
           try {
             var st = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
-            if (st === -1 || st === 5 || st === 2) {
+            if (st === -1 || st === 5 || st === 2 || st === 3) {
+              initialPlayAttempts++;
+              lastInitialPlayAt = Date.now();
+              noteDiagAction("play", "initial-load");
               muteForAutoplay("load-start");
               player.playVideo();
               unmuteSoon("new-video");
@@ -1397,6 +1403,9 @@
   var adActiveNow = false;      // 広告中（別動画再生 or 本編位置凍結＋再生中）
   var lastAdSeenAt = 0;         // 最後に広告中と判定した時刻
   var quickResumeNudges = 0;    // 広告終了後のplay促し回数（上限あり）
+  var initialPlayPending = true; // 本編位置が一度も進んでいない初期状態か
+  var initialPlayAttempts = 0;   // 初期状態でのplay促し回数（上限あり）
+  var lastInitialPlayAt = 0;     // 初期状態で最後に促した時刻（間隔制限用）
   var diagNudgeCount = 0, diagReloadCount = 0;
   var diagLastAction = "-";     // 診断用: 直近の促し/再読み込み理由
   function noteDiagAction(kind, reason) {
@@ -1413,6 +1422,31 @@
     quickResumeUntil = Date.now() + 30000;
     quickResumeNudges = 0;
     lastQuickResumeNudgeAt = 0; // 最初の促しは即時（1回のみ、次は10秒後・最大2回）
+  }
+
+  // 同じ動画の再送など、再読み込みせず再生だけ再開したい場合の入口。
+  // 初期再生促しの対象に戻し、ミュート開始→再生後に解除する。
+  // 明示送信なので自分の一時停止も解除する。再読み込みはしないため
+  // 広告の再抽選にはならない。
+  function resumeInitialPlayback(reason) {
+    bgStandby = false;
+    userPaused = false;
+    playbackEnded = false;
+    playerError = false;
+    initialPlayPending = true;
+    initialPlayAttempts = 0;
+    lastInitialPlayAt = 0;
+    freezeStage = 0;
+    lastProgressAt = Date.now();
+    if (player && typeof player.playVideo === "function" && !sawOtherPlaying) {
+      initialPlayAttempts++;
+      lastInitialPlayAt = Date.now();
+      noteDiagAction("play", reason || "initial-resume");
+      muteForAutoplay("load-start");
+      try { player.playVideo(); } catch (e) {}
+      unmuteSoon(reason || "initial-resume");
+    }
+    schedulePlaybackWatch(0);
   }
 
   // 読み込み直後だけミュートする（iOSで自動再生を始めるため）。
@@ -1466,6 +1500,13 @@
       setTimeout(function () {
         if (bgStandby) return;
         if (Date.now() < unmuteBlockedUntil) return;
+        // 再生が始まる前に解除するとiOSが自動再生を止めることがある。
+        // 再生中（広告含む）になってから解除する。再生開始時は
+        // PLAYINGイベントと見張り（位置進行時）でも解除を試みる。
+        try {
+          if (player && typeof player.getPlayerState === "function" &&
+              player.getPlayerState() !== 1) return;
+        } catch (e) {}
         maybeUnmute(reason || "soon");
       }, ms);
     });
@@ -1532,6 +1573,9 @@
     suspectedAdPlaying = false;
     quickResumeUntil = 0;
     lastQuickResumeNudgeAt = 0;
+    initialPlayPending = true; // 新しい動画・ライブは本編未再生から数える
+    initialPlayAttempts = 0;
+    lastInitialPlayAt = 0;
     progressVideoId = null;
     lastProgressTime = -1;
     lastProgressAt = Date.now();
@@ -1705,9 +1749,28 @@
   // 広告が入ってしまう）。
   function evaluateStall(s) {
     if (s.userPaused || s.playbackEnded || s.playerError) return "skip";
-    // 広告中（別動画再生・本編位置凍結＋再生中）は完全無操作。
+    // 別動画（広告）が実際に再生中なら完全無操作。
     // play/seek/load/reloadのどれも広告再抽選・再開の恐れがある。
-    if (s.otherPlaying || s.suspectedAd) return "ok";
+    if (s.otherPlaying) return "ok";
+    // 本編が一度も再生されていない初期状態（起動・同期送信・
+    // プリセット切替直後）は、広告終了後の促し上限（最大2回）の
+    // 対象外。位置凍結による弱い広告判定（suspectedAd）でも塞がず、
+    // 間隔を空けて上限回数まで playVideo だけを試みる（再読み込み・
+    // seekはしない）。ライブがcued/bufferingで止まる場合も拾う。
+    // 再生中表示（state=1）で位置が凍結している場合は、prerollの
+    // 可能性を考えて10秒待ってから・10秒間隔でだけ促す。
+    if (s.initialPending && (s.initialAttempts || 0) < 8) {
+      var sinceInitial = (s.sinceInitialMs == null) ? Infinity : s.sinceInitialMs;
+      if ((s.state === -1 || s.state === 2 || s.state === 5) &&
+          s.stalledMs >= 1500 && sinceInitial >= 3000) return "initial-play";
+      if (s.state === 3 && s.stalledMs >= 5000 && sinceInitial >= 5000) {
+        return "initial-play";
+      }
+      if (s.state === 1 && s.suspectedAd && s.stalledMs >= 10000 &&
+          sinceInitial >= 10000) return "initial-play";
+    }
+    // 本編再生後の広告中（位置凍結＋再生中）は完全無操作。
+    if (s.suspectedAd) return "ok";
     // 広告終了直後（quickResume期間）は15秒待たずに再生を促す。
     // 促しはplayVideoのみで再読み込みではないため広告は増えない。
     // buffering（state=3）は本編読み込み中の可能性があるため促さず待つ。
@@ -1827,8 +1890,11 @@
         freezeStage = 0;
         if (!playerError) hidePlayerError();
       }
+      if (advanced && !otherPlaying) initialPlayPending = false;
       if (advanced && cur && cur === expectedContentId) {
-        // 本編が実際に進んでいる。広告判定と再開促し期間を解除する。
+        // 本編が実際に進んでいる。初期状態を抜け、広告判定と
+        // 再開促し期間を解除する（以降は広告対策の上限が効く）。
+        initialPlayPending = false;
         sawOtherPlaying = false;
         suspectedAdPlaying = false;
         quickResumeUntil = 0;
@@ -1879,7 +1945,10 @@
       sinceAdMs: lastAdSeenAt ? now - lastAdSeenAt : null,
       quickNudges: quickResumeNudges,
       sinceNudgeMs: lastQuickResumeNudgeAt ? now - lastQuickResumeNudgeAt : null,
-      quickResume: now < quickResumeUntil
+      quickResume: now < quickResumeUntil,
+      initialPending: initialPlayPending,
+      initialAttempts: initialPlayAttempts,
+      sinceInitialMs: lastInitialPlayAt ? now - lastInitialPlayAt : null
     });
     if (action === "reload") {
       lastStallReloadAt = now;
@@ -1887,6 +1956,15 @@
       var resumeSec = (!isLive && lastProgressTime > 5) ? lastProgressTime : 0;
       reloadCurrentSource(resumeSec);
       return; // beginPlaybackWatch が見張りを数え直して再開する
+    }
+    if (action === "initial-play") {
+      // 初期状態の再生開始促し。playVideoのみ（再読み込み・seekなし）。
+      initialPlayAttempts++;
+      lastInitialPlayAt = now;
+      noteDiagAction("play", "initial");
+      muteForAutoplay("load-start");
+      try { if (typeof player.playVideo === "function") player.playVideo(); } catch (e) {}
+      unmuteSoon("initial");
     }
     if (action === "play") {
       if (now < quickResumeUntil) {
@@ -3512,8 +3590,9 @@
     if (!vid) return "record"; // 再生リストのみ: 対応廃止のため記録だけして理由を表示
     var same = (vid === curVid && !curList);
     // 同じ動画の再送では再読み込みしない（広告再抽選防止）。
-    // 停止中でも記録のみとし、再開は見張りのplay促しに任せる。
-    if (same) return "record";
+    // 正常に進んでいれば記録のみ。止まっていれば再読み込みなしで
+    // 再生だけ再開する（"play"）。明示送信なので一時停止中でも再開。
+    if (same) return healthy ? "record" : "play";
     return "apply";
   }
   /*SYNC-END*/
@@ -3561,6 +3640,12 @@
           setTimeout(syncCheck, 2000);
           return;
         }
+        if (decision === "play") {
+          syncInitialCheckDone = true;
+          try { localStorage.setItem(SYNC_APPLIED_KEY, String(sync.updatedAt)); } catch (e) {}
+          resumeInitialPlayback("sync-resend");
+          return;
+        }
         if (decision === "record") {
           syncInitialCheckDone = true;
           try { localStorage.setItem(SYNC_APPLIED_KEY, String(sync.updatedAt)); } catch (e) {}
@@ -3570,7 +3655,7 @@
           return;
         }
         // 初回確認分も含め自動再生する。同じURLの再送で止まって
-        // いる場合もapplyになるため、ここで再生再開される。
+        // いる場合は上の"play"で再読み込みなしに再生再開される。
         if (loadSource(String(sync.url).trim(),
             { sync: true, forcePlay: true })) {
           syncInitialCheckDone = true;
@@ -3907,7 +3992,8 @@
         " / 最終ミュート: " + lastMuteReason +
         "\n促し: " + diagNudgeCount + "回 / 再読み込み: " + diagReloadCount +
         "回 / 直近: " + diagLastAction +
-        " / 広告判定: " + (adGuardActive() ? "広告中" : "なし");
+        " / 広告判定: " + (adGuardActive() ? "広告中" : "なし") +
+        " / 初期再生: " + (initialPlayPending ? "未再生(" + initialPlayAttempts + "回促し)" : "再生済み");
       if (diagEl.textContent !== diagText) diagEl.textContent = diagText;
     }
     var hasPlaylist = !!expectedPlaylistId;
