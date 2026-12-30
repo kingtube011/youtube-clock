@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-4900">
+<meta name="app-build" content="20261230-5000">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -4434,11 +4434,6 @@
     if (obs.state === 1) {
       userPaused = true;
       requestPause("play-button", true);
-    } else if (obs.state === 0 || obs.state === 5 || obs.state === -1) {
-      userPaused = false;
-      playbackEnded = false;
-      forceUnmute("play-button");
-      reloadCurrentSource(0, "play-button");
     } else {
       userPaused = false;
       playbackEnded = false;
