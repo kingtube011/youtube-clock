@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-5100">
+<meta name="app-build" content="20261230-5200">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -1219,7 +1219,7 @@
   }
   // clock2（2026-12-30）: 起動時・初回同期分も含め、保存／送信済みの
   // 動画を自動再生する（真輝の指示で「起動時は表示のみ」は撤廃）。
-  // iOS自動再生制約のためミュート開始し、再生開始後に音量を戻す。
+  // 音あり自動再生を試す（先にミュートしない）。
   // settings定義前でも判定できるよう保存値を読む。
   var bgStandby = false; // bgモードで再生開始待ち（表示のみ）の状態
   function isBgMode() {
@@ -1431,6 +1431,7 @@
   var resumeAttemptedThisReturn = false; // 同じ復帰で促しを繰り返さない
   var diagLastResume = "-";     // 診断用: 直近のページ復帰判定
   var diagLastZeroReset = "-";  // 診断用: 直近で0に戻した理由
+  var diagLastStartAudio = "音あり（playerVars mute:0）"; // 診断用: 直近の再生開始時のミュート有無
   var emptyIdAdvancedSince = 0; // 動画ID空のまま位置が進み始めた時刻
   function setPlaybackState(next, reason) {
     if (next) playbackState = next;
@@ -1560,12 +1561,48 @@
     }
     return true;
   }
-  function muteForAutoplay(reason) {
-    if (reason === "watch-nudge" && Date.now() - lastAdvancedAt < 3000) return;
-    requestMute(reason || "autoplay");
+  // 再生開始時の音声準備（2026-12-30 真輝の指示で音あり開始を試す）。
+  // iOSの音あり自動再生制限がない前提で、先にミュートせず、明示的に
+  // ミュートしている場合だけミュートを維持する。それ以外は本編確認を
+  // 待たずに解除＋設定音量を適用してから再生・読み込みを試みる。
+  // 呼び出し側で広告中無操作のガードを通過した後にだけ呼ぶこと
+  // （切替・読み込み自体が明示操作の場合はその開始として扱う）。
+  function prepareAudioForStart(reason) {
+    var r = reason || "play";
+    if (typeof muted !== "undefined" && muted) {
+      diagLastStartAudio = "ミュート維持（明示）:" + r;
+      pendingUnmute = false;
+      requestMute("explicit");
+      return false;
+    }
+    if (!player || typeof player.unMute !== "function") {
+      diagLastStartAudio = "音あり試行（player未準備）:" + r;
+      pendingUnmute = true;
+      audioFixNeeded = true;
+      return false;
+    }
+    try { player.unMute(); } catch (e) {
+      diagLastStartAudio = "音あり試行失敗:" + r;
+      pendingUnmute = true;
+      audioFixNeeded = true;
+      return false;
+    }
+    applyVolume(true); // 開始時は本編確認前でも設定音量を適用
+    lastUnmuteReason = r;
+    lastUnmuteAt = Date.now();
+    lastAudioEventAt = Date.now();
+    lastAudioFixAt = Date.now();
+    try {
+      audioFixNeeded = (typeof player.isMuted === "function")
+        ? !!player.isMuted() : false;
+    } catch (e) { audioFixNeeded = true; }
+    pendingUnmute = audioFixNeeded; // 解除し切れていなければ見張りで再試行
+    diagLastStartAudio = "音あり:" + r;
+    return true;
   }
-  // unMute() の唯一の実行箇所。広告中・本編確認前は解除せず、
-  // pendingUnmute に希望を残して本編確認後に解除する。
+  // 再生中の音声解除経路。広告中・本編確認前は解除せず、
+  // pendingUnmute に希望を残して本編確認後に解除する
+  // （再生開始時の解除は prepareAudioForStart が担当）。
   function maybeUnmute(reason, force, gen) {
     if (!generationCurrent(gen)) return false;
     diagOperationSource = reason || "unmute";
@@ -1663,15 +1700,9 @@
     if (obs.videoId && expectedContentId && obs.videoId !== expectedContentId) {
       return false; // 別動画・判定保留では触らない
     }
-    // 本編未確認時と、ページ復帰など明示的にミュート開始する場合だけ
-    // play前にミュートする（広告等のガード通過後なので無操作条件を壊さない）。
-    // ただし広告終了後の促し（quick）と明示操作（user）では再ミュート
-    // しない。armQuickResume が contentConfirmed を落とすため、以前は
-    // 広告前に音が出ていた本編まで促しのたびにミュートされ、解除が
-    // 位置進行待ちになって無音が残る主因になっていた。
-    if (opts.muteFirst || (!contentConfirmed && !opts.quick && !opts.user)) {
-      requestMute(opts.muteFirst ? (reason || "play") : "load-start");
-    }
+    // 音あり開始: play前にミュートしない（広告等のガード通過後なので
+    // 広告中無操作を壊さない）。明示ミュート中だけ維持する。
+    prepareAudioForStart(reason || "play");
     try { player.playVideo(); } catch (e) { return false; }
     if (!opts.user) noteDiagAction("play", reason || "play");
     if (playbackState !== PlaybackState.AD_COOLDOWN &&
@@ -1703,7 +1734,7 @@
     if (!player || typeof player.loadVideoById !== "function") return false;
     contentConfirmed = false;
     pendingAdSuspected = false;
-    requestMute("load-start");
+    prepareAudioForStart(reason || "load"); // 音ありで読み込み開始
     try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
     try {
       player.loadVideoById({ videoId: videoIdToLoad,
@@ -1717,7 +1748,7 @@
     if (adGuardActive()) return false;
     if (!player || typeof player[action] !== "function") return false;
     contentConfirmed = false;
-    requestMute("load-start");
+    prepareAudioForStart(reason || action); // 音ありで開始
     try {
       if (action === "loadPlaylist") player.loadPlaylist(arg);
       else if (action === "playVideoAt") player.playVideoAt(arg);
@@ -1758,9 +1789,8 @@
   }
   /*RESUME-EVAL-END*/
   // ページ復帰（タブ再表示・Safari/Chromeから戻る・iPhone画面復帰・
-  // bfcache復帰）で、停止していればミュート開始で再生を1回だけ試みる。
-  // 直接 playVideo/mute/unMute は呼ばず、requestPlay（ミュート開始）→
-  // 本編確認後に見張りの maybeUnmute で解除、の既存一本化経路を通す。
+  // bfcache復帰）で、停止していれば音ありで再生を1回だけ試みる。
+  // 直接 playVideo/mute/unMute は呼ばず、requestPlay の音あり開始経路を通す。
   function resumePlayback(source, returned) {
     if (document.hidden) return "skip-hidden";
     if (!returned) {
@@ -1799,8 +1829,8 @@
     diagLastResume = source + ":" + decision;
     if (decision === "play" || decision === "play-initial" ||
         decision === "play-quick") {
-      pendingUnmute = !muted; // 本編確認後に解除（自分でミュート中は解除しない）
-      var opts = { muteFirst: true, generation: playbackGeneration };
+      pendingUnmute = !muted; // 音あり開始（自分でミュート中は維持）
+      var opts = { generation: playbackGeneration };
       if (decision === "play-initial") opts.initial = true;
       if (decision === "play-quick") opts.quick = true;
       if (requestPlay("page-resume", opts)) {
@@ -1839,9 +1869,11 @@
   });
   // 音量適用の唯一の経路（iOSでは仕様上JSから音量変更できず無効。
   // PC等ではミュート解除時・スライダー操作時・プリセット適用時に効く）
-  function applyVolume() {
+  function applyVolume(forStart) {
     if (!player || typeof player.setVolume !== "function") return;
-    if (muted || adGuardActive() || !contentConfirmed) return;
+    // 通常は広告中・本編未確認では触らない。再生開始時（forStart）だけ
+    // 本編確認前でも設定音量を適用する（明示ミュート中は常に維持）。
+    if (muted || (!forStart && (adGuardActive() || !contentConfirmed))) return;
     try {
       var v = (typeof settings !== "undefined" && settings)
         ? Number(settings.volume) : 100;
@@ -1919,11 +1951,11 @@
     playlistSkipToken++; // 進行中のスキップ検証を無効化（onErrorはこの後に新規発行）
     if (!expListId) lastKnownPlaylistIndex = -1;
     hidePlayerError();
-    muteForAutoplay("load-start");
+    // 音あり開始のためここではミュートしない（開始操作側で音声準備）。
     applyCaptionsSoon();
     schedulePlaybackWatch(0);
   }
-  // 再生リスト開始の共通入口。ミュート開始（iOS自動再生条件）＋
+  // 再生リスト開始の共通入口。音あり開始＋
   // loadPlaylist後に playVideo を数回促す（iOSでキュー止まりになる対策）。
   // キュー方式プレイリスト開始。index省略時は保存済みの続き位置から。
   function startQueuePlaylist(listId, index) {
@@ -2299,11 +2331,8 @@
       if (now < quickResumeUntil) {
         if (quickResumeNudges < 2 &&
             (quickResumeNudges === 0 || now - lastQuickResumeNudgeAt >= 10000)) {
-          // 1回目は再ミュートせず促す。音あり再生が拒否されて
-          // 止まったままなら、2回目だけミュート開始に切り替える
-          // （解除は本編ID復帰確認で位置進行を待たず試みる）。
-          if (requestPlay("quick-resume", { quick: true, generation: gen,
-                muteFirst: quickResumeNudges >= 1 })) {
+          // 広告明けの促しも音ありで試みる（上限最大2回は維持）。
+          if (requestPlay("quick-resume", { quick: true, generation: gen })) {
             lastQuickResumeNudgeAt = now;
             quickResumeNudges++;
           }
@@ -2317,8 +2346,8 @@
     schedulePlaybackWatch(500); // 500ms補助監視
   }
   var player = null;
-  // ユーザーの音声ON希望はデフォルトON。読み込み直後だけ自動再生のため
-  // 無音にし、再生が始まったらmaybeUnmuteで解除する（広告中でも待たない）
+  // ユーザーの音声ON希望はデフォルトON。再生開始時は先にミュートせず
+  // 音ありで試みる（明示的にミュートした場合だけ維持）。
   var muted = false;
 
   // YouTube IFrame Player API 読み込み
@@ -2335,8 +2364,8 @@
     var origin = (location.protocol === "http:" || location.protocol === "https:")
       ? location.origin : "";
     var vars = {
-      autoplay: 1, // clock2は起動時から自動再生（ミュート開始）
-      mute: 1,               // iOSではミュート開始でないと自動再生できない
+      autoplay: 1, // clock2は起動時から自動再生（音あり開始を試す）
+      mute: 0,               // 先にミュートしない（明示ミュートは開始操作側で維持）
       controls: 0,
       loop: 0,               // ネイティブループは再開のたび広告再抽選の恐れ。ループはENDED側で条件付き
       playsinline: 1,        // iOSでインライン再生
@@ -2380,12 +2409,11 @@
           playbackEnded = false;
           beginPlaybackWatch(videoId, null);
           pendingUnmute = true;
-          requestMute("load-start"); // iOS自動再生条件。本編確認後に解除
-          if (requestPlay("ready", { initial: true })) {
+          if (requestPlay("ready", { initial: true })) { // 音あり開始
             initialPlayAttempts = 1;
             lastInitialPlayAt = Date.now();
           }
-          // iPhoneホーム画面PWA向け: 初回のミュート自動再生要求が
+          // iPhoneホーム画面PWA向け: 初回の音あり自動再生要求が
           // WebKit側で取りこぼされた場合だけ、短い間隔で最大2回補助する。
           // 広告・手動停止・別動画の判定中は requestPlay 側のガードで何もしない。
           var autoStartGeneration = playbackGeneration;
@@ -2399,7 +2427,7 @@
               if (current.state === 1 || current.state === 3) return; // 再生中/読込中
               if (current.videoId && expectedContentId &&
                   current.videoId !== expectedContentId) return;
-              if (requestPlay("ios-muted-autoplay-retry", {
+              if (requestPlay("ios-autoplay-retry", {
                     initial: true, generation: autoStartGeneration
                   })) {
                 initialPlayAttempts++;
@@ -2511,8 +2539,7 @@
               if (expectedPlaylistId) {
                 requestPlaylistCommand("playVideoAt", 0, "loop");
               } else {
-                requestMute("load-start");
-                requestSeek(0, "loop", false);
+                requestSeek(0, "loop", false); // 音ありのままループ再開
                 requestPlay("loop", { initial: true });
               }
               return;
@@ -2551,7 +2578,8 @@
             playerError = true;
             return;
           }
-          requestMute("error"); // エラー時はミュート（引継ぎ資料 C）
+          // エラー時もミュートしない。再試行の開始時に音ありで試みる
+          // （明示ミュート中は開始操作側で維持される）。
           contentConfirmed = false;
           setPlaybackState(PlaybackState.RECOVERY, "error");
           if (isQueueMode() && player) {
@@ -4404,6 +4432,7 @@
         "回 / 直近: " + diagLastAction +
         " / 初期再生: " + (initialPlayPending ? "未再生(" + initialPlayAttempts + "回促し)" : "再生済み") +
         " / ページ復帰: " + diagLastResume +
+        "\n再生開始音声: " + diagLastStartAudio +
         "\n0戻し直近: " + diagLastZeroReset;
       if (diagEl.textContent !== diagText) diagEl.textContent = diagText;
     }
