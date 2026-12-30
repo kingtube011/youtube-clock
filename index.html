@@ -370,6 +370,68 @@
   #pc-mute .icon-muted { display: none; }
   #player-ui.muted #pc-mute .icon-muted { display: block; }
   #player-ui.muted #pc-mute .icon-sound { display: none; }
+  /* バックグラウンド再生モード: Now Playing風レイアウト。
+     背景はサムネイル抽出色のグラデーション（背景画像設定時はそちら優先）、
+     左に大きいサムネイル、右にタイトル＋チャンネル、下にコントロール。
+     コントロールの上に時計を置ける空間を空ける（時計はドラッグ移動可） */
+  #np-bg {
+    position: fixed; inset: 0; display: none; pointer-events: none;
+    background:
+      radial-gradient(120% 90% at 20% 10%, rgba(var(--np-accent, 74,125,255), 0.55), rgba(0,0,0,0) 60%),
+      linear-gradient(160deg, rgba(var(--np-accent, 74,125,255), 0.85), rgba(var(--np-accent2, 155,92,255), 0.75) 70%, rgba(10,10,16,0.95));
+    transition: background 0.8s ease;
+  }
+  body.bg-mode #np-bg { display: block; }
+  body.bg-mode #player-wrap { display: none !important; }
+  body.bg-mode #tap-catcher { display: none; }
+  body.bg-mode #clock-box { z-index: 12; }
+  body.bg-mode #player-ui {
+    left: 0; right: 0; top: 0; bottom: 0; width: auto;
+    padding: calc(28px + env(safe-area-inset-top)) calc(36px + env(safe-area-inset-right))
+             calc(30px + env(safe-area-inset-bottom)) calc(36px + env(safe-area-inset-left));
+    background: transparent !important; border: 0; box-shadow: none;
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    border-radius: 0; cursor: default;
+    display: grid;
+    grid-template-columns: minmax(220px, 42%) 1fr;
+    grid-template-rows: 1fr auto auto auto;
+    grid-template-areas:
+      "thumb title"
+      "thumb progress"
+      "thumb times"
+      "thumb controls";
+    column-gap: 44px; row-gap: 6px; align-items: end;
+  }
+  body.bg-mode #player-thumb-wrap {
+    grid-area: thumb; align-self: center; border-radius: 20px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+  }
+  body.bg-mode #player-meta { grid-area: title; align-self: start; margin-top: 6vh; }
+  body.bg-mode #player-title {
+    margin-top: 0; font-size: clamp(22px, 4.2vw, 40px); line-height: 1.25;
+  }
+  body.bg-mode #player-author {
+    margin-top: 8px; font-size: clamp(15px, 2.2vw, 22px); opacity: 0.85;
+  }
+  body.bg-mode #player-visualizer { display: none; }
+  body.bg-mode #player-progress { grid-area: progress; height: 20px; }
+  body.bg-mode #player-times { grid-area: times; font-size: 13px; }
+  body.bg-mode #player-controls { grid-area: controls; margin-top: 14px; }
+  body.bg-mode #player-controls button { width: 52px; height: 52px; }
+  body.bg-mode #pc-playpause { width: 72px !important; height: 72px !important; }
+  body.bg-mode #pc-playpause svg { width: 32px; height: 32px; }
+  body.bg-mode #player-resize-handle { display: none; }
+  @media (orientation: portrait) {
+    body.bg-mode #player-ui {
+      grid-template-columns: 1fr;
+      grid-template-rows: auto 1fr auto auto auto;
+      grid-template-areas: "thumb" "title" "progress" "times" "controls";
+      padding-left: calc(24px + env(safe-area-inset-left));
+      padding-right: calc(24px + env(safe-area-inset-right));
+    }
+    body.bg-mode #player-thumb-wrap { align-self: start; margin-top: 4vh; }
+    body.bg-mode #player-meta { margin-top: 3vh; }
+  }
   /* 横向きで高さが低い端末ではカードを少し小さく */
   @media (orientation: landscape) and (max-height: 500px) {
     #player-ui { width: min(252px, calc(100vw - 32px)); padding: 10px; border-radius: 20px; }
@@ -381,6 +443,7 @@
 </style>
 </head>
 <body>
+<div id="np-bg"></div>
 <div id="player-wrap"><div id="player"></div></div>
 <div id="bg-image" style="position:fixed;inset:0;background-size:cover;background-position:center;display:none"></div>
 <div id="overlay"></div>
@@ -396,8 +459,10 @@
     <img id="player-thumb" alt="">
     <span id="player-live">LIVE</span>
   </div>
-  <div id="player-title">読み込み中…</div>
-  <div id="player-author"></div>
+  <div id="player-meta">
+    <div id="player-title">読み込み中…</div>
+    <div id="player-author"></div>
+  </div>
   <div id="player-visualizer" aria-hidden="true"></div>
   <div id="player-progress" aria-label="再生位置">
     <div id="player-progress-track"><div id="player-progress-fill"></div></div>
@@ -433,7 +498,7 @@
     <div id="settings-head"><h2>設定</h2><button id="preview-hold" type="button">長押しで全体表示</button></div>
     <div class="group-head">動画</div>
     <div class="row"><label>動画URL / ID</label><input type="text" id="set-video" placeholder="URLまたは動画ID"><button class="paste-btn" id="paste-video" type="button" title="クリップボードから貼り付け">📋</button></div>
-    <div class="note">動画の切り替えはこのURL入力と遠隔同期の2通りです。</div>
+    <div class="row"><label>バックグラウンド再生モード</label><input type="checkbox" id="set-bgmode"></div>
     <div class="row"><label>動画をループ再生</label><input type="checkbox" id="set-loop"></div>
     <div class="row"><label>高画質モード（2倍描画）</label><input type="checkbox" id="set-hq"></div>
     <div class="row"><label>字幕を表示</label><input type="checkbox" id="set-captions"></div>
@@ -444,7 +509,6 @@
     <div class="row"><label>ガラスカード位置（縦）</label><input type="range" id="set-playery" min="-70" max="2" step="1"><span class="val" id="val-playery"></span></div>
     <div class="row"><label>ガラスの曇り具合</label><input type="range" id="set-playerfrost" min="0" max="100" step="1"><span class="val" id="val-playerfrost"></span></div>
     <div class="row"><label>ガラスカードの大きさ（%・下限上限なし）</label><input type="number" class="num-input" id="set-playersize" step="5" inputmode="decimal"><span class="val" id="val-playersize"></span></div>
-    <div class="note">再生UIは左下のガラスカードです。カードの表示は「ボタンを自動で隠す」とは別で、「再生UIを表示」と「ガラスカードは常に表示する」の2設定だけで決まります。常時表示がOFFのときはカード専用のタイマーで4秒後に自動で消え、画面タップで再表示します。時計とガラスカードは直接ドラッグして位置を動かせ、ピンチ（2本指）で大きさも変えられます。1本指の場合は、時計やカードを長押ししてから上下にドラッグすると大きさが変わります。ガラスカードは右上隅（見た目なしの当たり判定）をドラッグしても大きさを変えられます。「ガラスの曇り具合」で背景のぼかしと濃さを調整できます（0で透明に近く、100で濃く曇ります）。文字サイズ・日付の大きさ・ガラスカードの大きさに下限・上限はありません。数値入力か－／＋ボタンでいくらでも小さく・大きくできます。ボタンと再生バーは通常どおり操作できます。</div>
     <div class="group-head">時計プリセット</div>
     <div id="preset-list"></div>
     <button id="add-preset" type="button">＋ プリセットを追加</button>
@@ -521,7 +585,6 @@
     <div class="group-head">その他</div>
     <div class="row"><label>中野区の天気を表示</label><input type="checkbox" id="set-weather"></div>
     <div class="row"><label>音量</label><input type="range" id="set-volume" min="0" max="100" step="5"><span class="val" id="val-volume"></span></div>
-    <div class="note">音量はPC等ではこのスライダーで調整できます。iPhone（iOS）では仕様上、ページ側から音量を変更できないため、本体の音量ボタンで調整してください。</div>
     <div class="row"><label>ボタンを自動で隠す</label><input type="checkbox" id="set-autohide"></div>
     <div id="settings-actions">
       <button id="reset-settings">リセット</button>
@@ -530,7 +593,6 @@
     <button class="wide-btn" id="copy-settings-code">設定コードをコピー</button>
     <textarea id="settings-code" placeholder="復元する設定コードをここに貼り付け"></textarea>
     <button class="wide-btn" id="import-settings-code">貼り付けたコードを読み込む</button>
-    <div class="note">設定コードには設定と時計プリセットが入ります。背景画像は含まれません。動画の確認はせず、広告もそのまま表示・再生されます。再生が止まったら、送られた動画を自動で再読み込みします。</div>
   </div>
 </div>
 <div id="buttons">
@@ -599,6 +661,49 @@
     if (/^(PL|UU|OL|RD|LL)[A-Za-z0-9_-]{10,}$/.test(input)) return input;
     return null;
   }
+  // バックグラウンド再生モード（2026-12-30）: 起動時・遠隔同期・URL入力では
+  // 自動再生せず、サムネイル／タイトル表示だけ更新する。再生ボタンを
+  // 押したときだけ読み込んで再生する（YouTube側のバックグラウンド再生と
+  // 二重に鳴らさないため）。settings定義前でも判定できるよう保存値を読む。
+  var bgStandby = false; // bgモードで再生開始待ち（表示のみ）の状態
+  function isBgMode() {
+    try {
+      if (typeof settings !== "undefined" && settings) return !!settings.bgPlayMode;
+    } catch (e) {}
+    try {
+      var saved = JSON.parse(localStorage.getItem("youtube-clock-settings") || "{}");
+      return !!(saved && saved.bgPlayMode);
+    } catch (e) { return false; }
+  }
+  function enterBgStandby(vid) {
+    bgStandby = true;
+    userPaused = true; // 停止見張りに再生・再読み込みさせない
+    playbackEnded = false;
+    expectedContentId = vid || videoId;
+    expectedPlaylistId = null;
+    hidePlayerError();
+    if (player && typeof player.pauseVideo === "function") {
+      try { player.pauseVideo(); } catch (e) {}
+    }
+    if (typeof updateStandbyCard === "function") updateStandbyCard(expectedContentId);
+  }
+  function startBgPlayback() {
+    // 再生ボタン等の明示操作でのみ呼ぶ
+    bgStandby = false;
+    userPaused = false;
+    playbackEnded = false;
+    beginPlaybackWatch(videoId, null);
+    if (!player) return;
+    muteForAutoplay();
+    try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
+    try {
+      if (typeof player.loadVideoById === "function") player.loadVideoById({ videoId: videoId });
+      else if (typeof player.playVideo === "function") player.playVideo();
+    } catch (e) {}
+    // ユーザー操作起点なので音声ON希望ならそのまま音を出す
+    if (!muted) { try { if (typeof player.unMute === "function") player.unMute(); } catch (e) {} applyVolume(); }
+    schedulePlaybackWatch(0);
+  }
   function loadSource(input, opts) {
     // 2026-12-26: 再生リスト対応を廃止し、単体動画・ライブのみ再生する。
     // list=付きURLは動画IDがあればその動画を単体再生し、動画IDが無ければ
@@ -613,6 +718,13 @@
     videoId = vid;
     playlistErrorStreak = 0;
     singleErrorRetries = 0;
+    if (isBgMode() && !(opts && opts.forcePlay)) {
+      // bgモード: 表示だけ更新して再生しない
+      try { localStorage.setItem(STORAGE_KEY, vid); } catch (e) {}
+      enterBgStandby(vid);
+      return true;
+    }
+    bgStandby = false;
     beginPlaybackWatch(vid, null);
     try { localStorage.setItem(STORAGE_KEY, vid); } catch (e) {}
     if (player && typeof player.loadVideoById === "function") {
@@ -978,6 +1090,7 @@
   // ライブエッジから）。再生中は広告の可能性があるため10分待つ。
   function playbackWatch(gen) {
     if (gen !== playbackGeneration) return; // 古い世代の結果は破棄
+    if (bgStandby) { schedulePlaybackWatch(1000); return; } // 表示のみ: 見張らない
     if (!player || typeof player.getPlayerState !== "function") {
       schedulePlaybackWatch(1000);
       return;
@@ -1078,7 +1191,7 @@
     var origin = (location.protocol === "http:" || location.protocol === "https:")
       ? location.origin : "";
     var vars = {
-      autoplay: 1,
+      autoplay: isBgMode() ? 0 : 1,
       mute: 1,               // iOSではミュート開始でないと自動再生できない
       controls: 0,
       loop: 1,
@@ -1121,7 +1234,8 @@
           e.target.mute();
           try { if (typeof settings !== "undefined" && settings) e.target.setVolume(settings.volume); } catch (err) {}
           applyCaptionsSoon(e.target);
-          e.target.playVideo();
+          if (isBgMode()) enterBgStandby(videoId); // 開いただけでは再生しない
+          else e.target.playVideo();
           schedulePlaybackWatch(0);
         },
         onApiChange: function (e) {
@@ -1264,6 +1378,7 @@
   var playBtn = document.getElementById("play-btn");
   playBtn.addEventListener("click", function () {
     flashBtn(playBtn, "✓");
+    if (bgStandby) { startBgPlayback(); return; }
     userPaused = false;
     playbackEnded = false;
     if (!player || typeof player.playVideo !== "function") return;
@@ -1289,6 +1404,7 @@
   // 現在の動画・ライブを再読み込み。startSeconds指定時はその位置付近から
   // （停止からの復旧用。ライブは0でライブエッジから）。
   function reloadCurrentSource(startSeconds) {
+    if (bgStandby) { startBgPlayback(); return; }
     var expId = expectedContentId || videoId;
     var expListId = expectedPlaylistId;
     var listIndex = 0;
@@ -1323,11 +1439,11 @@
     if (muted) {
       muted = false;
       muteBtn.textContent = "🔊";
-      if (!userPaused && !playbackEnded &&
+      if (!bgStandby && !userPaused && !playbackEnded &&
           player && typeof player.playVideo === "function") {
         try { player.playVideo(); } catch (e) {}
       }
-      maybeUnmute();
+      if (!bgStandby) maybeUnmute();
       schedulePlaybackWatch(0);
     } else {
       muteForAutoplay(); muted = true;
@@ -1338,7 +1454,7 @@
   // 画面のどこかをタップしたら（ユーザージェスチャとして）解除を再試行する。
   // 音声OFF希望（muted=true）のときは何もしない
   document.addEventListener("pointerdown", function () {
-    if (muted) return;
+    if (muted || bgStandby) return; // bgモード表示中はタップで再生を始めない
     if (!userPaused && !playbackEnded &&
         player && typeof player.playVideo === "function") {
       try { player.playVideo(); } catch (e) {}
@@ -1384,7 +1500,7 @@
     letterSpacing: 1,
     volume: 100, font: "system", layoutOrder: "time-date", align: "center",
     showWeather: false, hq: true, showPlayer: true, playerAlwaysShow: false,
-    playerX: 0, playerY: 0, playerSize: 100, playerFrost: 50, captions: false, captionMask: false
+    playerX: 0, playerY: 0, playerSize: 100, playerFrost: 50, captions: false, captionMask: false, bgPlayMode: false
   };
   var preset2Look = JSON.parse(JSON.stringify(defaultLook));
   preset2Look.size = 70; preset2Look.posY = -35; preset2Look.posX = -22;
@@ -1472,7 +1588,7 @@
     dateRatio: "r", gap: "g", dateWeight: "W", letterSpacing: "e",
     volume: "v", font: "f", layoutOrder: "l", align: "a",
     showWeather: "t", hq: "q", showPlayer: "U", playerAlwaysShow: "K",
-    playerX: "X", playerY: "Y", playerSize: "Z", playerFrost: "F", captions: "C", captionMask: "M"
+    playerX: "X", playerY: "Y", playerSize: "Z", playerFrost: "F", captions: "C", captionMask: "M", bgPlayMode: "B"
   };
   var CODE_KEYS_REV = {};
   for (var ck in CODE_KEYS) CODE_KEYS_REV[CODE_KEYS[ck]] = ck;
@@ -1560,6 +1676,7 @@
   function applyCardPosition() {
     var pui = document.getElementById("player-ui");
     if (!pui) return;
+    if (settings.bgPlayMode) { pui.style.transform = ""; return; }
     var scale = (settings.playerSize || 100) / 100;
     if (!(scale > 0) || !isFinite(scale)) scale = 1;
     var xPx = (settings.playerX || 0) / 100 * window.innerWidth;
@@ -1628,9 +1745,11 @@
     document.getElementById("val-dateratio").textContent = settings.dateRatio + "%";
     document.getElementById("val-gap").textContent = settings.gap;
     window.__clockLoop = settings.loop;
+    document.body.classList.toggle("bg-mode", !!settings.bgPlayMode);
     var pui = document.getElementById("player-ui");
     if (pui) {
-      pui.style.display = settings.showPlayer === false ? "none" : "";
+      pui.style.display = (!settings.bgPlayMode && settings.showPlayer === false) ? "none" : "";
+      if (settings.bgPlayMode) { pui.style.opacity = "1"; pui.style.pointerEvents = ""; }
       // ガラスの曇り具合: 50が従来の見た目（blur18px / saturate1.5 / 背景濃度そのまま）
       var frost = Number(settings.playerFrost);
       if (!isFinite(frost)) frost = 50;
@@ -1646,7 +1765,7 @@
       pui.style.background = "linear-gradient(160deg, rgba(var(--player-accent), " + fa1 + "), rgba(var(--player-accent2), " + fa2 + ") 70%), rgba(255,255,255," + fa3 + ")";
       applyCardPosition();
       // 常時表示ONならカード専用タイマーを止めて即戻す
-      if (settings.playerAlwaysShow && settings.showPlayer !== false) {
+      if ((settings.bgPlayMode || settings.playerAlwaysShow) && settings.showPlayer !== false) {
         if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
         pui.style.opacity = "1";
         pui.style.pointerEvents = "";
@@ -1678,6 +1797,7 @@
   }
   function applySnapshot(snap) {
     if (!snap || typeof snap !== "object") return;
+    var prevBgMode = !!settings.bgPlayMode;
     var merged = cloneJson(defaults);
     for (var k in snap) {
       if (k !== "presets" && k !== "__version" && k !== "__migrations" &&
@@ -1693,12 +1813,16 @@
     if (snap.playerFrost === undefined) merged.playerFrost = isFinite(Number(settings.playerFrost)) ? Number(settings.playerFrost) : 50;
     if (snap.captions === undefined) merged.captions = !!settings.captions;
     if (snap.captionMask === undefined) merged.captionMask = !!settings.captionMask;
+    if (snap.bgPlayMode === undefined) merged.bgPlayMode = !!settings.bgPlayMode;
     merged.presets = settings.presets;
     merged.__migrations = settings.__migrations;
     merged.__version = SETTINGS_VERSION;
     settings = merged;
     applyVolume();
     applyCaptionsSoon();
+    if (!!settings.bgPlayMode !== prevBgMode && typeof handleBgModeChange === "function") {
+      handleBgModeChange(!!settings.bgPlayMode);
+    }
   }
   // URLのあるプリセットでスナップショット未保存のものだけ、現在の設定で補う
   (function () {
@@ -1736,6 +1860,7 @@
     document.getElementById("set-shadow").checked = settings.shadow;
     document.getElementById("set-autohide").checked = settings.autoHide;
     document.getElementById("set-loop").checked = settings.loop;
+    document.getElementById("set-bgmode").checked = !!settings.bgPlayMode;
     document.getElementById("set-hq").checked = settings.hq !== false;
     document.getElementById("set-captions").checked = !!settings.captions;
     document.getElementById("set-captionmask").checked = !!settings.captionMask;
@@ -1870,8 +1995,10 @@
     panel.addEventListener("focusout", function () { setTimeout(adjust, 120); });
   })();
   document.getElementById("reset-settings").addEventListener("click", function () {
+    var wasBgMode = !!settings.bgPlayMode;
     settings = migrateSettings({}, defaults);
     saveSettings(); syncPanel(); applySettings();
+    if (wasBgMode) handleBgModeChange(false);
   });
 
   function bind(id, key, parse) {
@@ -1903,6 +2030,25 @@
   bind("set-pad", "padHour", function (el) { return el.checked; });
   bind("set-shadow", "shadow", function (el) { return el.checked; });
   bind("set-autohide", "autoHide", function (el) { return el.checked; });
+  // bgモード切替: ONで表示のみ（再生中なら止める）、OFFで通常再生に戻す
+  function handleBgModeChange(on) {
+    applySettings();
+    if (on) {
+      enterBgStandby(videoId);
+      if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+      showCard();
+    } else {
+      bgStandby = false;
+      userPaused = false;
+      loadSource(videoId, { forcePlay: true });
+      scheduleCardAutoHide(true);
+    }
+  }
+  document.getElementById("set-bgmode").addEventListener("input", function (e) {
+    settings.bgPlayMode = e.target.checked;
+    saveSettings();
+    handleBgModeChange(settings.bgPlayMode);
+  });
   bind("set-loop", "loop", function (el) { return el.checked; });
   bind("set-hq", "hq", function (el) { return el.checked; });
   document.getElementById("set-captions").addEventListener("input", function (e) {
@@ -2064,7 +2210,7 @@
   }
   function showCard() {
     var pui = document.getElementById("player-ui");
-    if (!pui || settings.showPlayer === false) return;
+    if (!pui || (!settings.bgPlayMode && settings.showPlayer === false)) return;
     pui.style.opacity = "1";
     pui.style.pointerEvents = "";
   }
@@ -2083,7 +2229,7 @@
     if (showFirst !== false) showCard();
     if (cardHideTimer) clearTimeout(cardHideTimer);
     cardHideTimer = null;
-    if (settings.showPlayer === false || settings.playerAlwaysShow) return;
+    if (settings.bgPlayMode || settings.showPlayer === false || settings.playerAlwaysShow) return;
     cardHideTimer = setTimeout(function () {
       cardHideTimer = null;
       if (draggingCard) { scheduleCardAutoHide(false); return; }
@@ -2361,8 +2507,10 @@
   // 動画・プリセット再生時は背景画像を解除
   var _loadSource = loadSource;
   loadSource = function (input, opts) {
-    try { localStorage.removeItem(BG_KEY); } catch (e) {}
-    showBgImage(null);
+    if (!isBgMode()) { // bgモードでは指定した背景を維持する
+      try { localStorage.removeItem(BG_KEY); } catch (e) {}
+      showBgImage(null);
+    }
     return _loadSource(input, opts);
   };
 
@@ -2576,8 +2724,10 @@
     if (!payload || payload.app !== "youtube-clock" || !payload.settings || typeof payload.settings !== "object") {
       alert("設定コードの形式が違います"); return;
     }
+    var wasBgMode2 = !!settings.bgPlayMode;
     settings = migrateSettings(payload.settings, defaults);
     saveSettings(); syncPanel(); applySettings();
+    if (!!settings.bgPlayMode !== wasBgMode2) handleBgModeChange(!!settings.bgPlayMode);
     if (payload.video) {
       var v = String(payload.video);
       if (v.indexOf("list:") === 0) {
@@ -2679,6 +2829,8 @@
         if (uiVideoId !== id) return; // 切替済みなら古い結果を捨てる
         playerUiEl.style.setProperty("--player-accent", rgbVar(lift(acc)));
         playerUiEl.style.setProperty("--player-accent2", rgbVar(lift(avg)));
+        document.body.style.setProperty("--np-accent", rgbVar(lift(acc)));
+        document.body.style.setProperty("--np-accent2", rgbVar(lift(avg)));
       } catch (e) { /* CORS不可などはフォールバック色のまま */ }
     };
     img.onerror = function () { /* フォールバック色のまま */ };
@@ -2699,11 +2851,34 @@
     playerAuthorEl.textContent = author || "";
     playerLiveEl.style.display = isLive ? "block" : "none";
   }
+  // bgモード表示のみのときのカード更新。プレイヤーを再生しないため
+  // タイトル・チャンネルは oEmbed で取得する（失敗時はサムネのみ）
+  function updateStandbyCard(id) {
+    if (!id || !playerUiEl) return;
+    setPlayerCardVideo(id, "", "", false);
+    playerTitleEl.textContent = "読み込み中…";
+    playerAuthorEl.textContent = "";
+    if (typeof fetch !== "function") return;
+    fetch("https://www.youtube.com/oembed?url=" +
+      encodeURIComponent("https://www.youtube.com/watch?v=" + id) + "&format=json")
+      .then(function (r) { return r && r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data || uiVideoId !== id) return;
+        if (data.title) playerTitleEl.textContent = data.title;
+        playerAuthorEl.textContent = data.author_name || "";
+      })
+      .catch(function () {
+        if (uiVideoId === id) playerTitleEl.textContent = id;
+      });
+  }
   // 初期表示
-  if (videoId) setPlayerCardVideo(videoId, "", "", false);
+  if (videoId) {
+    if (isBgMode()) { bgStandby = true; userPaused = true; updateStandbyCard(videoId); }
+    else setPlayerCardVideo(videoId, "", "", false);
+  }
 
   function updatePlayerUi() {
-    if (!playerUiEl || settings.showPlayer === false) return;
+    if (!playerUiEl || (!settings.bgPlayMode && settings.showPlayer === false)) return;
     var state = -1, cur = 0, dur = 0;
     if (player && typeof player.getPlayerState === "function") {
       try { state = player.getPlayerState(); } catch (e) {}
@@ -2730,6 +2905,15 @@
       playerCurEl.textContent = fmtPlayerTime(cur);
       playerDurEl.textContent = "0:00";
     }
+    if (bgStandby) {
+      playerUiEl.classList.remove("playing");
+      pcPrevBtn.disabled = true;
+      pcNextBtn.disabled = true;
+      playerFillEl.style.width = "0%";
+      playerCurEl.textContent = "0:00";
+      playerDurEl.textContent = "0:00";
+      return;
+    }
     // タイトル・サムネイルは送られた動画のものだけ表示する
     // （広告のタイトルに差し替わらないようにする。映像自体は隠さない）
     if (expectedContentId && expectedContentId !== uiVideoId) {
@@ -2752,6 +2936,7 @@
   setInterval(updatePlayerUi, 500);
 
   document.getElementById("pc-playpause").addEventListener("click", function () {
+    if (bgStandby) { startBgPlayback(); setTimeout(updatePlayerUi, 120); return; }
     if (!player || typeof player.playVideo !== "function") return;
     try {
       var state = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
@@ -2813,7 +2998,7 @@
   });
   // プログレスバーをタップしてシーク（ライブは対象外）
   document.getElementById("player-progress").addEventListener("click", function (e) {
-    if (uiIsLive || !player || typeof player.seekTo !== "function") return;
+    if (bgStandby || uiIsLive || !player || typeof player.seekTo !== "function") return;
     var dur = 0;
     try { dur = player.getDuration() || 0; } catch (err) {}
     if (!(dur > 0)) return;
@@ -2853,6 +3038,7 @@
       document.getElementById("val-playersize").textContent = settings.playerSize + "%";
     }
     playerUiEl.addEventListener("pointerdown", function (e) {
+      if (settings.bgPlayMode) return; // Now Playing表示は固定（時計だけ動かせる）
       if (e.button !== undefined && e.button > 0) return;
       if (e.target.closest && e.target.closest("button, #player-progress, #player-resize-handle")) return;
       pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
