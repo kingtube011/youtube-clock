@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-5400">
+<meta name="app-build" content="20261230-5500">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -939,6 +939,32 @@
   }
   #player-thumb-wrap.ad-test::after { opacity: 1; }
   #player-live { z-index: 3; }
+
+  /* ===== clock2 5500: プレイヤーを左サムネの上に水平表示 =====
+     display:none の隠しプレイヤーが自動再生を止めている可能性への対策。
+     左サムネ（横画面で幅52vw）の上に、サムネ幅いっぱいの16:9帯として
+     上下中央に重ねる。右列UI・タスクバー（z-index:12）はそのまま。
+     広告スキップ等を押せるよう pointer-events は有効。 */
+  body.bg-mode #player-wrap, body.bg-mode.hq #player-wrap {
+    display: block !important;
+    position: fixed !important;
+    left: 0 !important; top: 50% !important;
+    width: 52vw !important; height: 29.25vw !important; /* 52vw × 9/16 */
+    transform: translateY(-50%) !important;
+    z-index: 10 !important;
+    pointer-events: auto !important;
+    background: #000;
+  }
+  body.bg-mode #player-wrap iframe {
+    width: 100% !important; height: 100% !important;
+    border: 0; display: block; pointer-events: auto !important;
+  }
+  @media (orientation: portrait) {
+    body.bg-mode #player-wrap, body.bg-mode.hq #player-wrap {
+      top: 0 !important; width: 100vw !important; height: 56.25vw !important;
+      transform: none !important;
+    }
+  }
 </style>
 </head>
 <body class="bg-mode">
