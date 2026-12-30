@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-3100">
+<meta name="app-build" content="20261230-3200">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -834,7 +834,7 @@
       mask-image: linear-gradient(to right, #000 72%, transparent 100%);
     }
     body.bg-mode #player-thumb { width: 100% !important; height: 100% !important; object-fit: cover !important; transform: none !important; }
-    body.bg-mode #player-meta { width: 100%; min-width: 0; margin: 0 !important; text-align: center; }
+    body.bg-mode #player-meta { width: 100%; min-width: 0; margin: 0 !important; text-align: center; order: 1; }
     body.bg-mode #player-title {
       font-size: 22px !important; font-weight: 700; line-height: 1.2;
       white-space: nowrap; overflow: hidden; text-overflow: clip !important; text-align: center;
@@ -843,10 +843,12 @@
     body.bg-mode #player-title .title-scroll { display: inline-block; white-space: nowrap; will-change: transform; }
     body.bg-mode #player-author { font-size: 15px !important; color: #9a9a9a; opacity: 1; margin-top: 4px; text-align: center; }
     body.bg-mode #player-controls {
+      order: 2;
       width: 100%; margin-top: 8dvh !important; display: flex !important;
       justify-content: center !important; align-items: center !important; height: auto !important;
     }
     body.bg-mode #player-progress {
+      order: 3;
       width: 90% !important; margin: 6dvh auto 0 !important; height: 14px !important;
       display: flex !important; align-items: center !important; align-self: center;
     }
@@ -864,10 +866,23 @@
     body.bg-mode #time { font-size: 50px !important; font-weight: 200 !important; line-height: 1.05 !important; white-space: nowrap; text-align: center; }
     body.bg-mode #date { font-size: 20px !important; color: #9a9a9a !important; margin: 2px 0 0 !important; white-space: nowrap; text-align: center; }
     body.bg-mode #weather { font-size: 12px !important; text-align: center; }
+    /* 再生バー下の秒数（現在位置 / 総時間） */
+    body.bg-mode #player-times {
+      order: 4; display: flex !important; justify-content: space-between;
+      width: 90% !important; margin: 2px auto 0 !important;
+      font-size: 12px !important; color: #9a9a9a; opacity: 1;
+      font-variant-numeric: tabular-nums;
+    }
+    body.bg-mode #time { will-change: transform; }
   }
+  /* 旧デザイン削除: 動画全面・ガラスカード・右下ボタンは常時非表示
+     （再生用iframe自体は音声再生のため残すが画面には出さない） */
+  #player-wrap, #tap-catcher, #buttons, #player-resize-handle,
+  #player-visualizer { display: none !important; }
+  #np-bg { display: block !important; background: #000 !important; }
 </style>
 </head>
-<body>
+<body class="bg-mode">
 <div id="np-bg"></div>
 <div id="player-wrap"><div id="player"></div></div>
 <div id="bg-image" style="position:fixed;inset:0;background-size:cover;background-position:center;display:none"></div>
@@ -923,7 +938,7 @@
     <div id="settings-head"><h2>設定</h2><button id="preview-hold" type="button">長押しで全体表示</button></div>
     <div class="group-head">動画</div>
     <div class="row" style="display:none"><label>動画URL / ID</label><input type="text" id="set-video" placeholder="URLまたは動画ID"><button class="paste-btn" id="paste-video" type="button" title="クリップボードから貼り付け">📋</button></div>
-    <div class="row"><label>バックグラウンド再生モード</label><input type="checkbox" id="set-bgmode"></div>
+    <div class="row" style="display:none"><input type="checkbox" id="set-bgmode" checked></div>
     <div class="row"><label>動画をループ再生</label><input type="checkbox" id="set-loop"></div>
     <div class="row"><label>高画質モード（2倍描画）</label><input type="checkbox" id="set-hq"></div>
     <div class="row"><label>字幕を表示</label><input type="checkbox" id="set-captions"></div>
@@ -1044,7 +1059,6 @@
       </div>
       <div class="set2-sec" data-sec="play" hidden>
         <div class="set2-card">
-          <div class="tog-row"><span>バックグラウンド再生</span><input type="checkbox" class="tog" id="t-bg"></div>
           <div class="tog-row"><span>字幕</span><input type="checkbox" class="tog" id="t-cap"></div>
         </div>
       </div>
@@ -1143,16 +1157,7 @@
   // settings定義前でも判定できるよう保存値を読む。
   var bgStandby = false; // bgモードで再生開始待ち（表示のみ）の状態
   function isBgMode() {
-    try {
-      if (typeof settings !== "undefined" && settings) return !!settings.bgPlayMode;
-    } catch (e) {}
-    try {
-      var saved = JSON.parse(localStorage.getItem("youtube-clock-settings") || "{}");
-      if (saved && saved.__migrations && saved.__migrations.bgPlayDefaultOn) {
-        return !!saved.bgPlayMode;
-      }
-      return true; // 移行前・未設定はONが基本スタンス
-    } catch (e) { return false; }
+    return true; // clock2は常時このデザイン（旧デザインは削除済み）
   }
   function enterBgStandby(vid) {
     bgStandby = true;
@@ -2255,7 +2260,8 @@
     document.getElementById("val-dateratio").textContent = settings.dateRatio + "%";
     document.getElementById("val-gap").textContent = settings.gap;
     window.__clockLoop = settings.loop;
-    document.body.classList.toggle("bg-mode", !!settings.bgPlayMode);
+    settings.bgPlayMode = true; settings.showPlayer = true;
+    document.body.classList.add("bg-mode");
     var pui = document.getElementById("player-ui");
     if (pui) {
       pui.style.display = (!settings.bgPlayMode && settings.showPlayer === false) ? "none" : "";
@@ -2323,7 +2329,7 @@
     if (snap.playerFrost === undefined) merged.playerFrost = isFinite(Number(settings.playerFrost)) ? Number(settings.playerFrost) : 50;
     if (snap.captions === undefined) merged.captions = !!settings.captions;
     if (snap.captionMask === undefined) merged.captionMask = !!settings.captionMask;
-    if (snap.bgPlayMode === undefined) merged.bgPlayMode = !!settings.bgPlayMode;
+    merged.bgPlayMode = true; merged.showPlayer = true; // 旧デザイン削除済み
     merged.presets = settings.presets;
     merged.__migrations = settings.__migrations;
     merged.__version = SETTINGS_VERSION;
@@ -2546,6 +2552,7 @@
   bind("set-autohide", "autoHide", function (el) { return el.checked; });
   // bgモード切替: ONで表示のみ（再生中なら止める）、OFFで通常再生に戻す
   function handleBgModeChange(on) {
+    on = true; settings.bgPlayMode = true;
     applySettings();
     if (typeof setPlayerTitle === "function" && currentPlayerTitle) setPlayerTitle(currentPlayerTitle);
     if (on) {
@@ -2560,7 +2567,7 @@
     }
   }
   document.getElementById("set-bgmode").addEventListener("input", function (e) {
-    settings.bgPlayMode = e.target.checked;
+    settings.bgPlayMode = true; e.target.checked = true;
     saveSettings();
     handleBgModeChange(settings.bgPlayMode);
   });
@@ -2964,18 +2971,39 @@
   // 時計（1秒更新）
   var WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
   function pad(n) { return (n < 10 ? "0" : "") + n; }
+  // 時計の「:」が再生ボタンの中心と垂直に揃うよう横位置を微調整する
+  var clockShiftX = 0;
+  function alignClockColon() {
+    try {
+      if (!window.matchMedia("(orientation: landscape)").matches) {
+        clockShiftX = 0; timeEl.style.transform = ""; return;
+      }
+      var colon = timeEl.querySelector(".clock-colon");
+      var play = document.getElementById("pc-playpause");
+      if (!colon || !play) return;
+      var cr = colon.getBoundingClientRect();
+      var pr = play.getBoundingClientRect();
+      if (!cr.width || !pr.width) return;
+      var delta = (pr.left + pr.width / 2) - (cr.left + cr.width / 2);
+      if (Math.abs(delta) < 0.5) return;
+      clockShiftX += delta;
+      timeEl.style.transform = "translateX(" + clockShiftX.toFixed(1) + "px)";
+    } catch (e) {}
+  }
+  window.addEventListener("resize", function () { clockShiftX = 0; timeEl.style.transform = ""; alignClockColon(); });
   function tick() {
     var now = new Date();
     var h = now.getHours();
     if (settings.hour12) { h = h % 12; if (h === 0) h = 12; }
     var hourText = settings.padHour ? pad(h) : String(h);
-    var text = hourText + ":" + pad(now.getMinutes());
+    var text = hourText + '<span class="clock-colon">:</span>' + pad(now.getMinutes());
     if (settings.showSeconds) {
       timeEl.innerHTML = text + '<span style="font-size:0.38em;opacity:0.85">:' +
         pad(now.getSeconds()) + '</span>';
     } else {
-      timeEl.textContent = text;
+      timeEl.innerHTML = text;
     }
+    alignClockColon();
     dateEl.textContent = (now.getMonth() + 1) + "月" + now.getDate() + "日（" +
       WEEKDAYS[now.getDay()] + "）";
   }
@@ -3312,15 +3340,20 @@
       var overflow = span.scrollWidth - playerTitleEl.clientWidth;
       if (overflow > 4) {
         playerTitleEl.classList.add("marquee");
-        // 先頭で3秒停止→左へ一方向スクロール→末尾で1.5秒停止→先頭へ戻る
-        var travel = Math.max(2, overflow / 40);
-        var total = 3 + travel + 1.5;
+        // 先頭で3秒停止→左へ流れ続けて文字全体が抜ける→
+        // 右側から先頭が入ってきて先頭位置で止まる（巻き戻らない）
+        var textW = span.scrollWidth;
+        var frameW = playerTitleEl.clientWidth;
+        var exitT = Math.max(2, textW / 40);   // 先頭位置→左へ抜けきる
+        var enterT = Math.max(1, frameW / 40); // 右端→先頭位置
+        var total = 3 + exitT + enterT;
         if (span.animate) {
           span._marqueeAnim = span.animate([
             { transform: "translateX(0)", offset: 0 },
-            { transform: "translateX(0)", offset: 3 / total, easing: "ease-in-out" },
-            { transform: "translateX(" + (-overflow) + "px)", offset: (3 + travel) / total },
-            { transform: "translateX(" + (-overflow) + "px)", offset: 1 }
+            { transform: "translateX(0)", offset: 3 / total },
+            { transform: "translateX(" + (-textW) + "px)", offset: (3 + exitT) / total },
+            { transform: "translateX(" + frameW + "px)", offset: (3 + exitT) / total + 0.0001 },
+            { transform: "translateX(0)", offset: 1 }
           ], { duration: total * 1000, iterations: Infinity });
         }
       }
@@ -3471,8 +3504,8 @@
     }
     if (uiIsLive) {
       playerFillEl.style.width = "100%";
-      playerCurEl.textContent = "LIVE";
-      playerDurEl.textContent = "";
+      playerCurEl.textContent = cur > 0 ? fmtPlayerTime(cur) : "LIVE";
+      playerDurEl.textContent = "LIVE";
     } else if (dur > 0) {
       playerFillEl.style.width = Math.min(100, Math.max(0, cur / dur * 100)) + "%";
       playerCurEl.textContent = fmtPlayerTime(cur);
@@ -3875,10 +3908,8 @@
       l.dispatchEvent(new Event("change", { bubbles: true }));
     });
   }
-  bindTog("t-bg", "set-bgmode");
   bindTog("t-cap", "set-captions");
   function syncTogs() {
-    document.getElementById("t-bg").checked = !!document.getElementById("set-bgmode").checked;
     document.getElementById("t-cap").checked = !!document.getElementById("set-captions").checked;
   }
   document.getElementById("set2-close").addEventListener("click", function () {
