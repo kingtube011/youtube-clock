@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-3800">
+<meta name="app-build" content="20261230-3900">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -1373,6 +1373,9 @@
   var lastQuickResumeNudgeAt = 0; // 再開促しの間隔制限用
   var lastUnmuteAt = 0;         // 見張りがミュート解除した時刻
   var unmuteBlockedUntil = 0;   // 解除で止まった疑いがある間、見張りの解除を控える期限
+  var audioFixNeeded = true;    // 自動再生用ミュート後、音声復帰が未完了か
+  var lastAudioFixAt = 0;       // 音声復帰を試みた時刻（連打防止）
+  var unmutePauseStreak = 0;    // 解除直後に止まった連続回数（段階的フォールバック用）
   // 広告終了後30秒間、再読み込みはせず playVideo の促しだけで本編再開を
   // 試みる（再読み込みすると次の広告が入って無限広告になるため）。
   function armQuickResume() {
@@ -1383,6 +1386,7 @@
   // 読み込み直後だけミュートする（iOSで自動再生を始めるため）。
   // 再生が始まったら playbackWatch が音声ON希望に合わせて解除する。
   function muteForAutoplay() {
+    audioFixNeeded = true; // 再生が進んだら見張りが音声を復帰させる
     if (!player || typeof player.mute !== "function") return;
     try { player.mute(); } catch (e) {}
   }
@@ -1394,6 +1398,10 @@
       player.unMute();
     } catch (e) {}
     applyVolume();
+    // isMuted()が実態とずれる端末があるため、解除できたかは見張りが
+    // 定期的に再確認する。ここでは「試みた」ことだけ記録する。
+    audioFixNeeded = false;
+    lastAudioFixAt = Date.now();
   }
   // 音量適用の唯一の経路（iOSでは仕様上JSから音量変更できず無効。
   // PC等ではミュート解除時・スライダー操作時・プリセット適用時に効く）
@@ -1402,7 +1410,9 @@
     if (muted) return;
     try {
       if (typeof settings !== "undefined" && settings) {
-        player.setVolume(Math.max(0, Math.min(100, Number(settings.volume) || 0)));
+        var v = Number(settings.volume);
+        if (!isFinite(v) || v <= 0) v = 100; // 保存値0/不正で無音にしない
+        player.setVolume(Math.max(0, Math.min(100, v)));
       }
     } catch (e) {}
   }
@@ -1704,7 +1714,15 @@
         // （画面タップ等の明示操作での解除は従来どおり）。
         if (state === 2 && !userPaused && lastUnmuteAt &&
             now - lastUnmuteAt < 2000) {
-          unmuteBlockedUntil = now + 60000;
+          // 解除で止まった疑い。1回目は即play促し（quickResume）→
+          // 本編が進んだら再解除を試みる。繰り返す場合だけ段階的に
+          // 控える（10秒→30秒）が、期限後は必ず再試行するので
+          // 無限に無音のままにはならない。
+          unmutePauseStreak++;
+          var blockMs = unmutePauseStreak <= 1 ? 0 :
+            (unmutePauseStreak === 2 ? 10000 : 30000);
+          unmuteBlockedUntil = now + blockMs;
+          audioFixNeeded = true;
         }
       }
       lastWatchState = state;
@@ -1737,14 +1755,27 @@
         progressVideoId = cur || expectedContentId;
       }
       // 再生が始まったらすぐ音を出す（広告中でも待たない）。
-      // ただし解除直後に止まった疑いがある間は無音再生を優先する。
-      if (!muted && now >= unmuteBlockedUntil) {
+      // 本編位置が実際に進んでいる間は、isMuted()の申告にかかわらず
+      // 2秒ごとに unMute＋音量復帰を強制する（isMutedがfalseでも
+      // 実際は無音、というずれで音が出ないままになるのを防ぐ）。
+      // quickResumeの促しで再ミュートされても、位置が進めばここで戻る。
+      if (!muted && now >= unmuteBlockedUntil &&
+          (advanced || otherPlaying) && now - lastAudioFixAt >= 2000) {
+        var needFix = audioFixNeeded;
         try {
-          if (typeof player.isMuted !== "function" || player.isMuted()) {
-            lastUnmuteAt = now;
-            maybeUnmute();
-          }
-        } catch (e) {}
+          if (typeof player.isMuted === "function" && player.isMuted()) needFix = true;
+          if (typeof player.getVolume === "function" &&
+              !(player.getVolume() > 0)) needFix = true;
+        } catch (e) { needFix = true; }
+        // 申告が正常でも強制解除する（実態が無音のずれ対策）。
+        // ただし解除直後停止の判定用時刻は、実際に直す必要があった
+        // ときだけ更新する（正常時の定期解除で誤判定しないため）。
+        if (needFix) lastUnmuteAt = now;
+        maybeUnmute();
+      }
+      // 解除後10秒以上問題なく進んでいれば、段階的フォールバックを解除
+      if (advanced && lastUnmuteAt && now - lastUnmuteAt > 10000) {
+        unmutePauseStreak = 0;
       }
     }
     var action = evaluateStall({
@@ -1843,7 +1874,7 @@
             if (f) f.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
           } catch (err) {}
           e.target.mute();
-          try { if (typeof settings !== "undefined" && settings) e.target.setVolume(settings.volume); } catch (err) {}
+          try { var vv = (typeof settings !== "undefined" && settings) ? Number(settings.volume) : 100; e.target.setVolume(isFinite(vv) && vv > 0 ? vv : 100); } catch (err) {}
           applyCaptionsSoon(e.target);
           bgStandby = false;
           userPaused = false;
