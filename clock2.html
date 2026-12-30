@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-4800">
+<meta name="app-build" content="20261230-4900">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -541,6 +541,7 @@
   .set2-tab.on { background: #1e1e1e; color: #fff; font-weight: 600; }
   .set2-close { margin-top: auto; background: none; border: 0; color: #9a9a9a; text-align: left;
     font-size: 14px; padding: 10px 12px; cursor: pointer; }
+  .set2-version { color: #5a5a5a; font-size: 11px; padding: 2px 12px 0; }
   #set2-body { flex: 1; min-width: 0; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 12px; }
   .set2-sec { display: flex; flex-direction: column; gap: 12px; animation: set2In .2s ease; }
   .set2-sec[hidden] { display: none; }
@@ -1101,6 +1102,7 @@
       <button class="set2-tab" type="button" data-tab="play">再生</button>
       <button class="set2-tab" type="button" data-tab="pre">プリセット</button>
       <button class="set2-close" id="set2-close" type="button">閉じる</button>
+      <div class="set2-version" id="set2-version"></div>
     </nav>
     <section id="set2-body">
       <div class="set2-sec" data-sec="look">
@@ -4846,6 +4848,12 @@
   document.getElementById("set2-close").addEventListener("click", function () {
     document.getElementById("close-settings").click();
   });
+  // 設定画面の左下に現在のバージョン（metaのビルド値）を小さく表示
+  (function () {
+    var el = document.getElementById("set2-version");
+    var meta = document.querySelector('meta[name="app-build"]');
+    if (el && meta) el.textContent = "v" + meta.getAttribute("content");
+  })();
   applyAccent(accent);
 
   applySettings();
