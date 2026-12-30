@@ -1,0 +1,3402 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<title>Clock</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Clock">
+<meta name="theme-color" content="#000000">
+<!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
+<meta name="app-build" content="20261230-1800">
+<script>
+/* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
+   公開した変更が反映されない問題への対策。起動時と画面復帰時に
+   サーバーの最新版ビルドIDを確認し、違えば1回だけ読み直す。
+   設定・プリセットはlocalStorageにあるため読み直しても保持される。 */
+(function () {
+  if (!/^https?:$/.test(location.protocol)) return;
+  var current = "";
+  var meta = document.querySelector('meta[name="app-build"]');
+  if (meta) current = meta.getAttribute("content") || "";
+  var lastCheck = 0;
+  function check() {
+    var now = Date.now();
+    if (now - lastCheck < 10 * 60 * 1000) return;
+    lastCheck = now;
+    fetch("index.html?vcheck=" + now, { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.text() : ""; })
+      .then(function (html) {
+        var m = html.match(/name="app-build" content="([^"]+)"/);
+        if (!m || !m[1] || m[1] === current) return;
+        var tried = "";
+        try { tried = sessionStorage.getItem("yc-update-tried") || ""; } catch (e) {}
+        if (tried === m[1]) return; /* 読み直しても古いままなら繰り返さない */
+        try { sessionStorage.setItem("yc-update-tried", m[1]); } catch (e) {}
+        location.replace(location.pathname + "?v=" + encodeURIComponent(m[1]) + location.hash);
+      })
+      .catch(function () { /* オフライン等では何もしない */ });
+  }
+  check();
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) check();
+  });
+})();
+</script>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.json">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #000; overflow: hidden;
+    font-family: -apple-system, "Hiragino Sans", sans-serif;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* 動画を画面全体にカバー表示（16:9維持、黒帯なし） */
+  #player-wrap {
+    position: fixed; top: 50%; left: 50%;
+    width: max(100vw, 177.78vh);
+    height: max(56.25vw, 100vh);
+    transform: translate(-50%, -50%);
+    /* 広告のスキップボタン（右下）を押せるよう iframe へタップを通す。
+       それ以外の場所は #tap-catcher が受けて通常のタップ動作にする */
+    pointer-events: auto;
+  }
+  #player-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
+  /* 高画質モード: 描画サイズを2倍にして縮小表示し、大きい画面と判断させる */
+  body.hq #player-wrap {
+    width: max(200vw, 355.56vh);
+    height: max(112.5vw, 200vh);
+  }
+  /* 視認性のための暗いレイヤー */
+  #overlay {
+    position: fixed; inset: 0;
+    background: rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+  }
+  #bg-image { pointer-events: none; }
+  /* 画面タップの受け皿。右下の広告スキップボタンがある一角だけ
+     空けて iframe にタップを通し、それ以外はここで受けて
+     ボタン・カードの再表示など通常動作にする */
+  #tap-catcher {
+    position: fixed; inset: 0; z-index: 1;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 110px),
+      calc(100% - 190px) calc(100% - 110px),
+      calc(100% - 190px) 100%, 0 100%);
+  }
+  /* 字幕マスク: iOSで字幕モジュール操作が効かない場合の確実な回避。
+     iframe内の字幕はCSSで消せないため、下部をグラデーション帯で覆う */
+  #caption-mask {
+    position: fixed; left: 0; right: 0; bottom: 0; height: 22vh; z-index: 5;
+    background: linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.92) 45%, #000 75%);
+    pointer-events: none; display: none;
+  }
+  body.caption-mask #caption-mask { display: block; }
+  /* 時計 */
+  #clock-box {
+    position: fixed; inset: 0; z-index: 6;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    color: #fff; text-align: center;
+    padding: env(safe-area-inset-top) calc(4vw + env(safe-area-inset-right))
+             env(safe-area-inset-bottom) calc(4vw + env(safe-area-inset-left));
+    pointer-events: none;
+    text-shadow: 0 2px 24px rgba(0,0,0,0.45);
+  }
+  #time {
+    font-size: 26vw; font-weight: 200; line-height: 1;
+    letter-spacing: 0.02em; font-variant-numeric: tabular-nums;
+  }
+  @media (orientation: landscape) { #time { font-size: 34vh; } }
+  #date { font-size: 5vw; font-weight: 300; margin-top: 2vh; opacity: 0.9; }
+  /* 時計は直接ドラッグで移動できる */
+  #time, #date, #weather {
+    pointer-events: auto; touch-action: none; cursor: grab;
+    -webkit-touch-callout: none;
+  }
+  #clock-box.resize-mode #time { outline: 2px dashed rgba(255,255,255,0.75); outline-offset: 10px; border-radius: 12px; }
+  #resize-badge {
+    position: fixed; top: calc(14px + env(safe-area-inset-top)); left: 50%;
+    transform: translateX(-50%); z-index: 30; display: none;
+    padding: 8px 16px; border-radius: 999px; color: #fff; font-size: 15px; font-weight: 600;
+    background: rgba(20,20,28,0.72); border: 1px solid rgba(255,255,255,0.4);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    pointer-events: none; white-space: nowrap;
+  }
+  #clock-box.dragging #time, #clock-box.dragging #date,
+  #clock-box.dragging #weather { cursor: grabbing; }
+  #weather { font-size: 3.5vw; font-weight: 400; margin-top: 1.2vh; opacity: 0.95; display: none; }
+  /* 再生エラー表示: 黒画面のまま理由不明にならないよう小さく出す */
+  #player-error {
+    position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom));
+    transform: translateX(-50%); z-index: 40; max-width: min(92vw, 560px);
+    padding: 8px 14px; border-radius: 999px; pointer-events: none;
+    background: rgba(20,20,20,0.72); color: #fff; font-size: 13px; line-height: 1.4;
+    text-align: center; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.18); display: none;
+  }
+  #player-error.show { display: block; }
+  .wide-btn {
+    width: 100%; padding: 12px; border-radius: 12px; border: 0; margin-top: 10px;
+    background: rgba(255,255,255,0.16); color: #fff; font-size: 15px; cursor: pointer;
+  }
+  #settings-code {
+    width: 100%; margin-top: 10px; min-height: 64px; resize: vertical;
+    background: rgba(255,255,255,0.12); color: #fff; border: 0; border-radius: 8px;
+    padding: 8px; font-size: 12px; word-break: break-all;
+  }
+  .note { font-size: 12px; opacity: 0.65; line-height: 1.5; margin-top: 8px; }
+  @media (orientation: landscape) { #date { font-size: 6vh; } }
+  /* 右端タスクバー（日付・設定・プリセット①②を上から均等に） */
+  #taskbar {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 46px; z-index: 12;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-evenly;
+    padding: calc(12px + env(safe-area-inset-top)) 0 calc(12px + env(safe-area-inset-bottom));
+    background: rgba(13,13,13,0.92); border-left: 1px solid #2a2a2a;
+  }
+  #tb-date { font-size: 11px; color: #fff; font-variant-numeric: tabular-nums; }
+  #taskbar button {
+    width: 32px; height: 32px; border-radius: 10px; border: 0; padding: 0; cursor: pointer;
+    background: #1e1e1e; color: #fff; font-size: 13px; font-weight: 600;
+    display: grid; place-items: center; touch-action: manipulation;
+  }
+  #taskbar button:active { background: #2a2a2a; }
+  #taskbar button.on { background: var(--accent, #ff4d00); color: #000; }
+  /* 旧・右下ボタンはタスクバーに置き換えたため非表示 */
+  #buttons { display: none !important; }
+  /* 設定画面は全画面 */
+  #settings-panel #settings-card {
+    position: absolute; left: 0; right: 0; top: 0; bottom: 0;
+    width: 100%; max-width: none; height: 100%;
+    max-height: none; border-radius: 0; transform: none;
+    background: #0b0b0b;
+    padding: calc(14px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right))
+             calc(20px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left));
+    box-shadow: none; overflow-y: auto;
+  }
+  #settings-panel.previewing #settings-card { transform: none; }
+  /* 右下ボタン */
+  #buttons {
+    position: fixed;
+    right: calc(16px + env(safe-area-inset-right));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    display: flex; gap: 12px; z-index: 10;
+  }
+  #buttons button {
+    width: 48px; height: 48px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.35);
+    background: rgba(0,0,0,0.35); color: #fff;
+    font-size: 20px; cursor: pointer; pointer-events: auto; touch-action: manipulation;
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  }
+  #buttons button:active { background: rgba(255,255,255,0.25); }
+  /* 設定パネル: 下部シート（上部は素通しで時計プレビューが見える） */
+  #settings-panel {
+    position: fixed; inset: 0; z-index: 20; display: none;
+    background: transparent;
+  }
+  #settings-panel.open { display: block; }
+  #settings-card {
+    position: absolute; left: 50%; bottom: 0;
+    transform: translateX(-50%);
+    width: min(100vw, 520px);
+    max-height: 55vh; max-height: 55dvh; overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    background: rgba(28,28,32,0.96); color: #fff;
+    border-radius: 18px 18px 0 0;
+    padding: 14px 20px calc(20px + env(safe-area-inset-bottom));
+    font-size: 15px;
+    box-shadow: 0 -8px 32px rgba(0,0,0,0.45);
+    transition: opacity 0.15s ease, transform 0.15s ease;
+  }
+  /* プレビュー長押し中: シートを隠して全体を確認 */
+  #settings-panel.previewing #settings-card {
+    opacity: 0; transform: translateX(-50%) translateY(24px);
+    pointer-events: none;
+  }
+  @media (min-width: 700px) {
+    #settings-card {
+      bottom: calc(16px + env(safe-area-inset-bottom));
+      width: min(92vw, 480px);
+      max-height: 70vh; max-height: 70dvh;
+      border-radius: 18px;
+    }
+  }
+  #settings-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 6px;
+  }
+  #settings-card h2 { font-size: 17px; font-weight: 600; }
+  #preview-hold {
+    border: 0; border-radius: 999px; flex: none;
+    background: rgba(255,255,255,0.16); color: #fff;
+    font-size: 13px; padding: 8px 14px; cursor: pointer;
+    touch-action: none; -webkit-touch-callout: none;
+    -webkit-user-select: none; user-select: none;
+  }
+  #preview-hold:active { background: rgba(255,255,255,0.32); }
+  #add-preset {
+    width: 100%; padding: 11px; border-radius: 12px; border: 0; margin-top: 10px;
+    background: rgba(255,255,255,0.16); color: #fff; font-size: 15px; cursor: pointer;
+  }
+  #add-preset:disabled { opacity: 0.4; cursor: default; }
+  .preset-del {
+    width: 36px; height: 36px; border-radius: 9px; border: 0; flex: none;
+    background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.75);
+    font-size: 14px; cursor: pointer;
+  }
+  .group-head {
+    margin-top: 18px; padding: 6px 0 2px;
+    font-size: 13px; font-weight: 700; letter-spacing: 0.08em;
+    color: rgba(255,255,255,0.55);
+  }
+  .group-head:first-of-type { margin-top: 8px; }
+  /* プリセット行: 1段目=名前＋操作ボタン、2段目=URL＋貼り付け */
+  .preset-row { flex-wrap: wrap; gap: 8px; }
+  .preset-row .preset-name { order: 1; flex: 1 1 auto !important; width: auto; min-width: 0; }
+  .preset-row .preset-save { order: 2; }
+  .preset-row .preset-play { order: 3; }
+  .preset-row .preset-del { order: 4; }
+
+  .paste-btn {
+    width: 40px; height: 36px; border-radius: 9px; border: 0; flex: none;
+    background: rgba(255,255,255,0.16); color: #fff; font-size: 14px; cursor: pointer;
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,0.12); }
+  .row label { flex: 1; }
+  .row input[type=range] { flex: 1.2; accent-color: #fff; }
+  .row select, .row input[type=text], .row input[type=color], .row input[type=time], .row input[type=number] {
+    background: rgba(255,255,255,0.12); color: #fff; border: 0;
+    border-radius: 8px; padding: 7px 9px;
+    font-size: 16px; /* 16px未満だとiOSがフォーカス時に自動ズームする */
+  }
+  .row select { min-width: 0; }
+  .row input[type=number] { width: 78px; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+  .row input[type=text] { flex: 1.2; min-width: 0; }
+  .row input[type=checkbox] {
+    -webkit-appearance: none; appearance: none;
+    width: 24px; height: 24px; flex: none; cursor: pointer;
+    background: #fff; border: 2px solid #fff; border-radius: 5px;
+    position: relative;
+  }
+  .row input[type=checkbox]:checked::after {
+    content: "✓"; position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    color: #000; font-size: 17px; font-weight: 700; line-height: 1;
+  }
+  .step-btn {
+    width: 36px; height: 36px; border-radius: 9px; border: 0; flex: none;
+    background: rgba(255,255,255,0.16); color: #fff; font-size: 18px; cursor: pointer;
+  }
+  .preset-name { width: 92px; flex: none !important; }
+  .preset-save {
+    width: 40px; height: 36px; border-radius: 9px; border: 0; flex: none;
+    background: rgba(255,255,255,0.16); color: #fff; font-size: 14px; cursor: pointer;
+  }
+  .val { width: 52px; text-align: right; opacity: 0.8; font-variant-numeric: tabular-nums; }
+  #settings-actions { display: flex; gap: 10px; margin-top: 16px; }
+  #settings-actions button {
+    flex: 1; padding: 12px; border-radius: 12px; border: 0;
+    font-size: 15px; cursor: pointer;
+  }
+  #close-settings { background: #fff; color: #000; font-weight: 600; }
+  #reset-settings { background: rgba(255,255,255,0.14); color: #fff; }
+  .preset-play {
+    width: 40px; height: 36px; border-radius: 9px; border: 0; flex: none;
+    background: rgba(255,255,255,0.16); color: #fff; font-size: 14px; cursor: pointer;
+  }
+  /* 再生UI: 左下のガラスカード。色はサムネイルから抽出してCSS変数で反映 */
+  #player-ui {
+    --player-accent: 74, 125, 255;
+    --player-accent2: 155, 92, 255;
+    position: fixed; z-index: 9;
+    left: calc(16px + env(safe-area-inset-left));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    width: min(300px, calc(100vw - 32px));
+    padding: 12px; border-radius: 24px; color: #fff;
+    background:
+      linear-gradient(160deg, rgba(var(--player-accent), 0.42), rgba(var(--player-accent2), 0.28) 70%),
+      rgba(255,255,255,0.10);
+    border: 1px solid rgba(255,255,255,0.38);
+    box-shadow: 0 18px 44px rgba(0,0,0,0.38),
+      inset 0 1px 0 rgba(255,255,255,0.45),
+      0 0 34px rgba(var(--player-accent), 0.35);
+    -webkit-backdrop-filter: blur(18px) saturate(1.5);
+    backdrop-filter: blur(18px) saturate(1.5);
+    transition: opacity 0.4s ease, background 0.8s ease, box-shadow 0.8s ease;
+    pointer-events: auto; touch-action: none; cursor: grab;
+    -webkit-touch-callout: none;
+    transform-origin: 0 100%;
+  }
+  #player-ui.dragging { cursor: grabbing; }
+  #player-ui.resize-mode { outline: 2px dashed rgba(255,255,255,0.85); outline-offset: 4px; }
+  #player-resize-handle {
+    position: absolute; top: -16px; right: -16px; width: 52px; height: 52px;
+    border-radius: 50%; cursor: nesw-resize; touch-action: none; z-index: 3;
+    -webkit-touch-callout: none;
+    background: transparent; border: 0; /* 見た目なしの透明な当たり判定（右上隅ドラッグでリサイズ） */
+  }
+  #player-thumb { -webkit-user-drag: none; user-select: none; }
+  #player-thumb-wrap {
+    position: relative; border-radius: 16px; overflow: hidden;
+    aspect-ratio: 16 / 9; background: rgba(0,0,0,0.35);
+    border: 1px solid rgba(255,255,255,0.25);
+  }
+  #player-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #player-live {
+    position: absolute; top: 8px; left: 8px; display: none;
+    padding: 2px 8px; border-radius: 999px;
+    background: rgba(230, 0, 40, 0.88); color: #fff;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  }
+  #player-title {
+    margin-top: 10px; font-size: 13px; font-weight: 600; line-height: 1.35;
+    white-space: nowrap; overflow: hidden;
+    text-shadow: 0 1px 8px rgba(0,0,0,0.35);
+  }
+  #player-title .title-scroll { display: inline-block; will-change: transform; }
+  #player-title.marquee .title-scroll {
+    animation: title-marquee var(--marquee-duration, 12s) ease-in-out infinite alternate;
+  }
+  @keyframes title-marquee {
+    0%, 12% { transform: translateX(0); }
+    88%, 100% { transform: translateX(calc(-1 * var(--marquee-distance, 0px))); }
+  }
+  #player-author {
+    margin-top: 2px; font-size: 12px; opacity: 0.82;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  /* 疑似オーディオビジュアライザー（再生中だけ動く） */
+  #player-visualizer {
+    display: flex; align-items: flex-end; gap: 3px;
+    height: 26px; margin-top: 10px; padding: 0 2px;
+  }
+  #player-visualizer span {
+    flex: 1; min-height: 3px; border-radius: 2px;
+    background: linear-gradient(to top,
+      rgba(var(--player-accent), 0.95), rgba(255,255,255,0.95));
+    height: 18%;
+    animation: player-bar 0.9s ease-in-out infinite alternate;
+    animation-play-state: paused;
+  }
+  #player-ui.playing #player-visualizer span { animation-play-state: running; }
+  @keyframes player-bar {
+    from { height: 12%; }
+    to { height: var(--bar-h, 80%); }
+  }
+  #player-progress {
+    position: relative; height: 14px; margin-top: 6px; cursor: pointer;
+    display: flex; align-items: center;
+  }
+  #player-progress-track {
+    position: relative; width: 100%; height: 4px; border-radius: 2px;
+    background: rgba(255,255,255,0.32); overflow: visible;
+  }
+  #player-progress-fill {
+    position: absolute; left: 0; top: 0; height: 100%; width: 0%;
+    border-radius: 2px; background: #fff;
+    box-shadow: 0 0 8px rgba(var(--player-accent), 0.9);
+  }
+  #player-progress-fill::after {
+    content: ""; position: absolute; right: -5px; top: 50%;
+    width: 10px; height: 10px; border-radius: 50%; background: #fff;
+    transform: translateY(-50%);
+    box-shadow: 0 1px 6px rgba(0,0,0,0.4);
+  }
+  #player-times {
+    display: flex; justify-content: space-between;
+    font-size: 11px; opacity: 0.85; font-variant-numeric: tabular-nums;
+  }
+  #player-controls {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 8px;
+  }
+  #player-controls .pc-group { display: flex; align-items: center; gap: 10px; }
+  #player-controls button {
+    width: 40px; height: 40px; border-radius: 50%; flex: none;
+    border: 1px solid rgba(255,255,255,0.35);
+    background: rgba(255,255,255,0.14); color: #fff; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: auto; touch-action: manipulation;
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  }
+  #player-controls button:active { background: rgba(255,255,255,0.32); }
+  #player-controls button:disabled { opacity: 0.35; cursor: default; }
+  #player-controls button svg { width: 18px; height: 18px; fill: currentColor; }
+  #pc-playpause {
+    width: 54px !important; height: 54px !important;
+    background: rgba(255,255,255,0.92) !important; color: #111 !important;
+    border-color: rgba(255,255,255,0.9) !important;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.30),
+      0 0 22px rgba(var(--player-accent), 0.55);
+  }
+  #pc-playpause svg { width: 24px; height: 24px; }
+  #pc-playpause .icon-pause { display: none; }
+  #player-ui.playing #pc-playpause .icon-pause { display: block; }
+  #player-ui.playing #pc-playpause .icon-play { display: none; }
+  #pc-mute .icon-muted { display: none; }
+  #player-ui.muted #pc-mute .icon-muted { display: block; }
+  #player-ui.muted #pc-mute .icon-sound { display: none; }
+  /* バックグラウンド再生モード: Now Playing風レイアウト。
+     背景はサムネイル抽出色のグラデーション（背景画像設定時はそちら優先）、
+     左に大きいサムネイル、右にタイトル＋チャンネル、下にコントロール。
+     コントロールの上に時計を置ける空間を空ける（時計はドラッグ移動可） */
+  #np-bg {
+    position: fixed; inset: 0; display: none; pointer-events: none;
+    background:
+      radial-gradient(120% 90% at 20% 10%, rgba(var(--np-accent, 74,125,255), 0.55), rgba(0,0,0,0) 60%),
+      linear-gradient(160deg, rgba(var(--np-accent, 74,125,255), 0.85), rgba(var(--np-accent2, 155,92,255), 0.75) 70%, rgba(10,10,16,0.95));
+    transition: background 0.8s ease;
+  }
+  body.bg-mode #np-bg { display: block; }
+  body.bg-mode #player-wrap { display: none !important; }
+  body.bg-mode #tap-catcher { display: none; }
+  body.bg-mode #clock-box { z-index: 12; }
+  body.bg-mode #player-ui {
+    left: 0; right: 0; top: 0; bottom: 0;
+    width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh;
+    box-sizing: border-box; overflow: hidden;
+    padding: calc(20px + env(safe-area-inset-top)) calc(28px + env(safe-area-inset-right))
+             calc(6px + env(safe-area-inset-bottom)) calc(28px + env(safe-area-inset-left));
+    background: transparent !important; border: 0; box-shadow: none;
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    border-radius: 0; cursor: default;
+    display: grid;
+    /* minmax(0,…)＋項目のmin-width:0で、1行タイトルの中身が
+       グリッドを画面外へ押し広げないようにする */
+    grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto auto;
+    grid-template-areas:
+      "thumb title"
+      "thumb progress"
+      "thumb times"
+      "thumb controls";
+    column-gap: 36px; row-gap: 1px; align-items: end;
+  }
+  body.bg-mode #player-ui > * { min-width: 0; max-width: 100%; }
+  body.bg-mode #player-thumb-wrap {
+    grid-area: thumb; align-self: center; border-radius: 16px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+  }
+  body.bg-mode #player-meta {
+    grid-area: title; align-self: start; margin-top: 5vh;
+    min-width: 0; overflow: hidden;
+  }
+  body.bg-mode #player-title {
+    margin-top: 0; font-size: clamp(14px, 2vw, 17px); line-height: 1.25;
+    max-width: 100%; overflow: hidden;
+  }
+  body.bg-mode #player-author {
+    margin-top: 3px; font-size: clamp(11px, 1.4vw, 13px); opacity: 0.85;
+    max-width: 100%;
+  }
+  body.bg-mode #player-visualizer { display: none; }
+  body.bg-mode #player-progress {
+    grid-area: progress; height: 10px; margin-top: 0;
+    width: 100%; min-width: 0;
+  }
+  body.bg-mode #player-times { grid-area: times; font-size: 10px; width: 100%; min-width: 0; }
+  body.bg-mode #player-controls {
+    grid-area: controls; margin-top: 2px; width: 100%; min-width: 0;
+  }
+  body.bg-mode #player-controls button { width: 30px; height: 30px; }
+  body.bg-mode #player-controls button svg { width: 13px; height: 13px; }
+  body.bg-mode #pc-playpause { width: 38px !important; height: 38px !important; }
+  body.bg-mode #pc-playpause svg { width: 16px; height: 16px; }
+  body.bg-mode #player-resize-handle { display: none; }
+  @media (orientation: portrait) {
+    body.bg-mode #player-ui {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+      grid-template-areas: "thumb" "title" "progress" "times" "controls";
+      padding-left: calc(20px + env(safe-area-inset-left));
+      padding-right: calc(20px + env(safe-area-inset-right));
+    }
+    body.bg-mode #player-thumb-wrap { align-self: start; margin-top: 4vh; }
+    body.bg-mode #player-meta { margin-top: 3vh; }
+  }
+  /* 横向きで高さが低い端末ではカードを少し小さく */
+  @media (orientation: landscape) and (max-height: 500px) {
+    #player-ui { width: min(252px, calc(100vw - 32px)); padding: 10px; border-radius: 20px; }
+    #player-visualizer { height: 18px; margin-top: 7px; }
+    #player-title { font-size: 13px; margin-top: 8px; }
+    #pc-playpause { width: 46px !important; height: 46px !important; }
+    #player-controls button { width: 36px; height: 36px; }
+  }
+</style>
+</head>
+<body>
+<div id="np-bg"></div>
+<div id="player-wrap"><div id="player"></div></div>
+<div id="bg-image" style="position:fixed;inset:0;background-size:cover;background-position:center;display:none"></div>
+<div id="overlay"></div>
+<div id="tap-catcher"></div>
+<div id="caption-mask"></div>
+<div id="clock-box">
+  <div id="time">--:--</div>
+  <div id="date"></div>
+  <div id="weather"></div>
+</div>
+<div id="player-ui" aria-label="再生UI">
+  <div id="player-thumb-wrap">
+    <img id="player-thumb" alt="">
+    <span id="player-live">LIVE</span>
+  </div>
+  <div id="player-meta">
+    <div id="player-title"><span class="title-scroll">読み込み中…</span></div>
+    <div id="player-author"></div>
+  </div>
+  <div id="player-visualizer" aria-hidden="true"></div>
+  <div id="player-progress" aria-label="再生位置">
+    <div id="player-progress-track"><div id="player-progress-fill"></div></div>
+  </div>
+  <div id="player-times"><span id="player-time-cur">0:00</span><span id="player-time-dur">0:00</span></div>
+  <div id="player-controls">
+    <button id="pc-reload" type="button" aria-label="再読み込み" title="再読み込み">
+      <svg viewBox="0 0 24 24"><path d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08a6 6 0 1 1-1.41-6.24L13 11h7V4z"/></svg>
+    </button>
+    <div class="pc-group">
+      <button id="pc-prev" type="button" aria-label="前の動画" title="前の動画">
+        <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+      </button>
+      <button id="pc-playpause" type="button" aria-label="再生 / 一時停止" title="再生 / 一時停止">
+        <svg class="icon-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        <svg class="icon-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+      </button>
+      <button id="pc-next" type="button" aria-label="次の動画" title="次の動画">
+        <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+      </button>
+    </div>
+    <button id="pc-mute" type="button" aria-label="音声切り替え" title="音声切り替え">
+      <svg class="icon-sound" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>
+      <svg class="icon-muted" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4L13.8 12l-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></svg>
+    </button>
+  </div>
+  <div id="player-resize-handle" aria-label="ガラスカードの大きさを変更" title="ドラッグで大きさ変更"></div>
+</div>
+<div id="player-error" role="status" aria-live="polite"></div>
+<div id="resize-badge" aria-hidden="true"></div>
+<div id="settings-panel">
+  <div id="settings-card">
+    <div id="settings-head"><h2>設定</h2><button id="preview-hold" type="button">長押しで全体表示</button></div>
+    <div class="group-head">動画</div>
+    <div class="row" style="display:none"><label>動画URL / ID</label><input type="text" id="set-video" placeholder="URLまたは動画ID"><button class="paste-btn" id="paste-video" type="button" title="クリップボードから貼り付け">📋</button></div>
+    <div class="row"><label>バックグラウンド再生モード</label><input type="checkbox" id="set-bgmode"></div>
+    <div class="row"><label>動画をループ再生</label><input type="checkbox" id="set-loop"></div>
+    <div class="row"><label>高画質モード（2倍描画）</label><input type="checkbox" id="set-hq"></div>
+    <div class="row"><label>字幕を表示</label><input type="checkbox" id="set-captions"></div>
+    <div class="row"><label>字幕を下部の帯で隠す（消えない時用）</label><input type="checkbox" id="set-captionmask"></div>
+    <div class="row"><label>再生UIを表示</label><input type="checkbox" id="set-player"></div>
+    <div class="row"><label>ガラスカードは常に表示する</label><input type="checkbox" id="set-player-always"></div>
+    <div class="row"><label>ガラスカード位置（横）</label><input type="range" id="set-playerx" min="-2" max="70" step="1"><span class="val" id="val-playerx"></span></div>
+    <div class="row"><label>ガラスカード位置（縦）</label><input type="range" id="set-playery" min="-70" max="2" step="1"><span class="val" id="val-playery"></span></div>
+    <div class="row"><label>ガラスの曇り具合</label><input type="range" id="set-playerfrost" min="0" max="100" step="1"><span class="val" id="val-playerfrost"></span></div>
+    <div class="row"><label>ガラスカードの大きさ（%・下限上限なし）</label><input type="number" class="num-input" id="set-playersize" step="5" inputmode="decimal"><span class="val" id="val-playersize"></span></div>
+    <div class="group-head">時計プリセット</div>
+    <div id="preset-list"></div>
+    <button id="add-preset" type="button">＋ プリセットを追加</button>
+    <div class="group-head">時計の見た目</div>
+    <div class="row"><label>文字サイズ（%・下限上限なし）</label><input type="number" class="num-input" id="set-size" step="5" inputmode="decimal"><span class="val" id="val-size"></span></div>
+    <div class="row"><label>文字の太さ</label>
+      <select id="set-weight">
+        <option value="100">極細</option><option value="200">細い</option>
+        <option value="300">やや細い</option><option value="400">標準</option>
+        <option value="600">太い</option>
+      </select></div>
+    <div class="row"><label>日付の太さ</label>
+      <select id="set-dateweight">
+        <option value="100">極細</option><option value="200">細い</option>
+        <option value="300">やや細い</option><option value="400">標準</option>
+        <option value="600">太い</option><option value="800">極太</option>
+      </select></div>
+    <div class="row"><label>日付の大きさ（時計比%・下限上限なし）</label><input type="number" class="num-input" id="set-dateratio" step="5" inputmode="decimal"><span class="val" id="val-dateratio"></span></div>
+    <div class="row"><label>文字色</label><input type="color" id="set-color"></div>
+    <div class="row"><label>文字の不透明度</label><input type="range" id="set-opacity" min="30" max="100" step="5"><span class="val" id="val-opacity"></span></div>
+    <div class="row"><label>文字の横間隔</label><input type="range" id="set-letterspacing" min="-2" max="20" step="1"><span class="val" id="val-letterspacing"></span></div>
+    <div class="row"><label>フォント</label>
+      <select id="set-font">
+        <option value="system">システム（標準）</option>
+        <option value="hiragino">ヒラギノ角ゴ</option>
+        <option value="maru">ヒラギノ丸ゴ</option>
+        <option value="mincho">ヒラギノ明朝</option>
+        <option value="helvetica">Helvetica Neue</option>
+        <option value="avenir">Avenir Next</option>
+        <option value="futura">Futura</option>
+        <option value="gill">Gill Sans</option>
+        <option value="optima">Optima</option>
+        <option value="din">DIN Alternate</option>
+        <option value="didot">Didot</option>
+        <option value="baskerville">Baskerville</option>
+        <option value="palatino">Palatino</option>
+        <option value="georgia">Georgia</option>
+        <option value="times">Times New Roman</option>
+        <option value="typewriter">American Typewriter</option>
+        <option value="courier">Courier New</option>
+        <option value="menlo">Menlo</option>
+        <option value="marker">Marker Felt</option>
+        <option value="noteworthy">Noteworthy</option>
+        <option value="snell">Snell Roundhand</option>
+        <option value="verdana">Verdana</option>
+        <option value="trebuchet">Trebuchet MS</option>
+        <option value="arial">Arial</option>
+      </select></div>
+    <div class="row"><label>影を付ける</label><input type="checkbox" id="set-shadow"></div>
+    <div class="row"><label>秒を表示</label><input type="checkbox" id="set-seconds"></div>
+    <div class="row"><label>12時間表示</label><input type="checkbox" id="set-12h"></div>
+    <div class="row"><label>先頭の0を表示</label><input type="checkbox" id="set-pad"></div>
+    <div class="row"><label>日付を表示</label><input type="checkbox" id="set-date"></div>
+    <div class="group-head">位置・レイアウト</div>
+    <div class="row"><label>表示位置（縦）</label><input type="range" id="set-posy" min="-35" max="35" step="1"><span class="val" id="val-posy"></span></div>
+    <div class="row"><label>表示位置（横）</label><input type="range" id="set-posx" min="-35" max="35" step="1"><span class="val" id="val-posx"></span></div>
+    <div class="row"><label>時計と日付の並び</label>
+      <select id="set-layout">
+        <option value="time-date">時計→日付（縦）</option>
+        <option value="date-time">日付→時計（縦）</option>
+        <option value="row">横並び</option>
+      </select></div>
+    <div class="row"><label>寄せ</label>
+      <select id="set-align">
+        <option value="left">左寄せ</option>
+        <option value="center">中央</option>
+        <option value="right">右寄せ</option>
+      </select></div>
+    <div class="row"><label>行間（時計と日付）</label><input type="range" id="set-gap" min="-5" max="15" step="1"><span class="val" id="val-gap"></span></div>
+    <div class="group-head">背景</div>
+    <div class="row"><label>背景の暗さ</label><input type="range" id="set-dim" min="0" max="80" step="5"><span class="val" id="val-dim"></span></div>
+    <div class="row"><label>背景のぼかし</label><input type="range" id="set-blur" min="0" max="30" step="1"><span class="val" id="val-blur"></span></div>
+    <div class="row"><label>背景画像</label><input type="file" id="set-bgimage" accept="image/*" style="flex:1.2;min-width:0;color:#fff"><button class="preset-save" id="clear-bgimage" title="背景画像を消す">✕</button></div>
+    <div class="group-head">その他</div>
+    <div class="row"><label>中野区の天気を表示</label><input type="checkbox" id="set-weather"></div>
+    <div class="row"><label>音量</label><input type="range" id="set-volume" min="0" max="100" step="5"><span class="val" id="val-volume"></span></div>
+    <div class="row"><label>ボタンを自動で隠す</label><input type="checkbox" id="set-autohide"></div>
+    <div id="settings-actions">
+      <button id="reset-settings">リセット</button>
+      <button id="close-settings">閉じる</button>
+    </div>
+    <button class="wide-btn" id="copy-settings-code">設定コードをコピー</button>
+    <textarea id="settings-code" placeholder="復元する設定コードをここに貼り付け"></textarea>
+    <button class="wide-btn" id="import-settings-code">貼り付けたコードを読み込む</button>
+  </div>
+</div>
+<nav id="taskbar" aria-label="タスクバー">
+  <span id="tb-date" aria-label="日付"></span>
+  <button id="tb-settings" type="button" aria-label="設定">⚙</button>
+  <button id="tb-p1" type="button" aria-label="プリセット①">①</button>
+  <button id="tb-p2" type="button" aria-label="プリセット②">②</button>
+</nav>
+<div id="buttons">
+  <button id="reload-btn" aria-label="現在の動画・ライブを再読み込み">🔄</button>
+  <button id="play-btn" aria-label="現在の動画・ライブを再生">▶️</button>
+  <button id="mute-btn" aria-label="音声切り替え">🔊</button>
+  <button id="settings-btn" aria-label="設定">⚙️</button>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var DEFAULT_VIDEO_ID = "jfKfPfyJRdk"; // 既定の動画ID（lofi hip hop radio）
+  var STORAGE_KEY = "youtube-clock-video-id";
+  // キュー方式プレイリスト: 限定公開リストは loadPlaylist だとiPhoneで
+  // 真っ暗になるため、動画ID一覧を時計側に
+  // 持って1曲ずつ loadVideoById で再生する。エラー曲は次へスキップ。
+  var QUEUE_PLAYLISTS = {
+    "PLtyTa863wFVEOsA2hxComAzxwRFp9L0fj": "ntRVm85--b4,PAEgjePd3r8,Mr2EWEPFtwk,7Jan-2W-IdY,IHaUGQVrBa8,7uCDRoFoWI4,FmzbRzpLx-Y,DCXYeC6-xeI,GpsX1d-iMlY,-O4MZ9TDJxw,kA_1chVgPVA,g_VMBjjOjvY,n2m9ebS3tEo,yXm_sCqjcnk,14cxcH1eiPc,rJupqzU7fyQ,txA54Lbx7iM,UPnJpElxD5Q,N2pFAltZSGs,F8e2ohz1Jwg,UtCbeOLdoeI,RNLZfpGoVjY,m1tbyQ5m_qs,848yw7CoAZg,ngF2HnWJ7Jk,TJqAXD4k4pI,-8uQShkKnvI,AL6hWKN0WQo,aVvWVytX_Go,4Wd6eks3aTY,hA3CH7-5Sro,wggigwtz4dQ,A5whU3LIbyA,740QbmWTFKw,toz5d1Y2v9g,hKcHV2SXwKs,w-F1RyGBT-A,4zJjiJPqWkQ,5YKwpVaIC78,EUwltT4HxhE,efzeF3g6Q20,sySlY1XKlhM,O4cFgI73pdw,ULt7q0EdARo,0FCvzsVlXpQ,EgFVHXzmlvU,IskPB96lf78,16wiTA8ZZ1w,qYi_E2imPaw,VnazLWANTVU,cVwV-K-tiZw,jrFGNU6wZMY,cxq6ggYxvso,0idkxPJuJLQ,8bALOZ5K7QU,XqIYRUzxSNU,NUlawqg-pIA,wimSvCUYCQ0,bIe85T12q9s,v-99b8credU,4j3EgUtFMYU,QZl-QVBekq4,ki6GXlRBDX0,w_Ti0BjMR2I,ttdKyMwoaes,8UYqBJz5VAY,4psgi2NlKX0,4so4ppOi1xQ,TsOPT1ZR2Vg,BbDFPRwY7l8,s7GWKR6W2kQ,zxpUnRbmUsQ,I2lwBfsfV5k,xRl-RPv5bU8,woa47UEn4co,0PbQmAQFFN8,KgJvSGEO_Nw,uQGVWhSnQZ0,BNxf5_bLZh4,_GX3D32b3TI,Rbgw_rduQpM,_ewzhDLGpZY,VQvbdJB8aD8,hQ1opiocXxk,KAaUyVJoNAE,ZuCgdRhTHVc,Kt451YtL-Vs,75g7GdgbkRU,7ry9vGBuwaE,X_QI7Pe06tQ,vH0CYXqvZHc,kNDbaYEp0tU,_m13Cwd_x9I,nmv8HwUvc-k,iZQ8mm2Fg9c,D8FYxizdijE,_NbjKXEbde4,lizQBukq0ic,1IVfW_rvxQw,ua02dloykJ4,IwYZTBzbsYs,Gqfq_8jPw8Q,5CSNv9MNEC4,fK9kWmzgxC4,NIioTc_Yz_0,vwZAqxL8rgs,eQj3uvNP4Ew,trlVHJTeQxk,BHTXipzu3e4,E_7-XHjgPGw,bsuFYpstJFw,d5UvZI8iSlU,X55QEsB64O8,enmiVdeZDqg,2EmstVQeEiA,zySlbZ8JVAM,NWFjBDS_gUs,k3dEP2Ll3ng,dtN5DJ9Gvh4,rsf_gTZG4cI,m9SMT5ipbxk,ux8k1HjHrcU,yDUuNOzmTfM,hlCJ5puEKfQ,P_glZtd5wp0,RAJTppa96FE,H2r25lVcIHw,3wOp4gv-aIY,oPGtAA2HaS8,EZy_vHyFedw,5ICmO8CqdUY,FUgH2zd2Nxo,LHw5fx28SJY,T__8U0FUwpo,3qvMBFAPgD8,Z-WdGYi9Pv4,3HuyRf6tV4E,3ZJQ041XKig,je5zd1nFdyk,7i_nc5GGIsI,kHXLTei_L7s,vHfAjfKVMew,wVPa6DqtR3I,EwpKUV0ECvQ,gxkoCq515zw,nfZzghzz1NI,XTDjp4YdS1o,ViOzYSYWCMM,2RWOBssRXFE,QHnJlBoHFs0,yMvp0zH3d8A,fmwkNo_Z9Jw,nZK-M0BFmEI,zRBcYVY5A2Y,XZ2C0YBo6BE,pYOVye9JNpY,uYm4xArhHqE,LA7SpEWaQRw,Qh6aSTTkmEs,eywE7E6dQOo,ZXsPQ7ySC3g,tYP-i_tShDY,68aA_o4yGwo,iAOTwdlEdVg,Wxy0fBsfh_0,iykAM_McguQ,NDJeKkyNjXc,HzuqwxDl8No,C_dowzv5Wr8,zcgIguc-zXM,dGZqpVCJP3k,qFeKKGDoF2E,jOPAVDmODyQ,ip4ZNVHj_BU,0ad7f0H5wmY,N7SYttdQhmQ,Z6ji6kls_OA,RKf6K7O0Hrk,I0qWfBT7F_w,Q9cRlEaoZlA,p7NsHCeF9cA,F4L6ex7z4r0,7r1cTzPrzXg,0r399LOfHG8,q-DMjmi61y8,hYF438PiuPI,DSEb-XR1boo,eHTeP9QQ_fs,nSZ36z3_10g,OKeFoFFwYJM,KJjVgpCmiks,7JI8XY1Fvto,gYwGfLvAJ5w,03BzZld9lvE,y9P1as_NGCw,AuBcfQ_HafE,ZdzoLCLliW0,hRix1pT4vGE,0jWuVPzHPfM,GVFekugUxpk,FJOUiX0uuYM,Tj9fTEK-BA8,3p4L3XYHXio,NGDi89A5FcU,wNjvuRZtQeI,jVlJEmfGau4,cbpGbmuGLLw,kV5epu-955k,BQ80slZEGLU,9MjAJSoaoSo,dj2xoEAV_K8,OF45OXeH5VM,by4SYYWlhEs,gNYZfmHGbW8,Z176IPgUPVQ,qoHZYaA4NhY,2PbI5-ZznHo,REyNsdYFHeA,JcDkds9WoJs,cDwcpIMge_s,wQBxYzUpQmE,RHBh8Ra7AEs,rpL0Zcr0etc,yXmsyECQs8U,8f9-gga-q_4,bt8wNQJaKAk,xXB3Hj0hvYA,cj3Q_bh_UTQ,HypT0nyEgbA,hg2Idg-FjXs,bFOT9b1WKbg,wst3bEZ2Lpw,Isb7Q4jEA04,xQS6sE5K0pY,UjM5Zda7S1c".split(",")
+  };
+  var queueListId = null;   // キュー再生中のリストID（それ以外は null）
+  var queueIndex = 0;       // キュー内の現在位置
+  var queueSkipTimer = null;
+  var queueEndedGuard = ""; // ENDED二重発火で2曲進まないためのガード
+  function queueIds(listId) { return QUEUE_PLAYLISTS[listId] || null; }
+  function isQueueMode() {
+    return !!(queueListId && expectedPlaylistId === queueListId && queueIds(queueListId));
+  }
+  function queueSavedIndex(listId) {
+    var ids = queueIds(listId);
+    if (!ids || !ids.length) return 0;
+    try {
+      var n = parseInt(localStorage.getItem("youtube-clock-queue-index:" + listId), 10);
+      if (isFinite(n) && n >= 0) return n % ids.length;
+    } catch (e) {}
+    return 0;
+  }
+  function queueSaveIndex() {
+    if (!queueListId) return;
+    try {
+      localStorage.setItem("youtube-clock-queue-index:" + queueListId, String(queueIndex));
+    } catch (e) {}
+  }
+
+  function extractVideoId(input) {
+    if (!input) return null;
+    input = String(input).trim();
+    if (/^[A-Za-z0-9_-]{11}$/.test(input)) return input;
+    var patterns = [
+      /[?&]v=([A-Za-z0-9_-]{11})/,
+      /youtu\.be\/([A-Za-z0-9_-]{11})/,
+      /youtube\.com\/(?:live|embed|shorts)\/([A-Za-z0-9_-]{11})/
+    ];
+    for (var i = 0; i < patterns.length; i++) {
+      var m = input.match(patterns[i]);
+      if (m) return m[1];
+    }
+    return null;
+  }
+
+  function extractPlaylistId(input) {
+    if (!input) return null;
+    input = String(input).trim();
+    var m = input.match(/[?&]list=([A-Za-z0-9_-]+)/);
+    if (m) return m[1];
+    if (/^(PL|UU|OL|RD|LL)[A-Za-z0-9_-]{10,}$/.test(input)) return input;
+    return null;
+  }
+  // バックグラウンド再生モード（2026-12-30）: 起動時に「もともと送られて
+  // いた動画」は自動再生せず、サムネイル／タイトル表示だけ更新する
+  // （YouTube側のバックグラウンド再生と二重に鳴らさないため）。
+  // 開いている間に遠隔同期で送られてきた動画と、設定画面のURL入力で
+  // 指定した動画は、forcePlay指定でそのまま再生開始する。
+  // settings定義前でも判定できるよう保存値を読む。
+  var bgStandby = false; // bgモードで再生開始待ち（表示のみ）の状態
+  function isBgMode() {
+    try {
+      if (typeof settings !== "undefined" && settings) return !!settings.bgPlayMode;
+    } catch (e) {}
+    try {
+      var saved = JSON.parse(localStorage.getItem("youtube-clock-settings") || "{}");
+      if (saved && saved.__migrations && saved.__migrations.bgPlayDefaultOn) {
+        return !!saved.bgPlayMode;
+      }
+      return true; // 移行前・未設定はONが基本スタンス
+    } catch (e) { return false; }
+  }
+  function enterBgStandby(vid) {
+    bgStandby = true;
+    userPaused = true; // 停止見張りに再生・再読み込みさせない
+    playbackEnded = false;
+    expectedContentId = vid || videoId;
+    expectedPlaylistId = null;
+    queueListId = null;
+    if (typeof singleRetryTimer !== "undefined" && singleRetryTimer) {
+      clearTimeout(singleRetryTimer); singleRetryTimer = null;
+    }
+    if (typeof queueSkipTimer !== "undefined" && queueSkipTimer) {
+      clearTimeout(queueSkipTimer); queueSkipTimer = null;
+    }
+    if (typeof playlistSkipTimer !== "undefined" && playlistSkipTimer) {
+      clearTimeout(playlistSkipTimer); playlistSkipTimer = null;
+    }
+    hidePlayerError();
+    if (player && typeof player.pauseVideo === "function") {
+      try { player.pauseVideo(); } catch (e) {}
+    }
+    if (typeof updateStandbyCard === "function") updateStandbyCard(expectedContentId);
+  }
+  function startBgPlayback() {
+    // 再生ボタン等の明示操作でのみ呼ぶ
+    bgStandby = false;
+    userPaused = false;
+    playbackEnded = false;
+    beginPlaybackWatch(videoId, null);
+    if (!player) return;
+    muteForAutoplay();
+    try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
+    try {
+      if (typeof player.loadVideoById === "function") player.loadVideoById({ videoId: videoId });
+      else if (typeof player.playVideo === "function") player.playVideo();
+    } catch (e) {}
+    // ユーザー操作起点なので音声ON希望ならそのまま音を出す
+    if (!muted) { try { if (typeof player.unMute === "function") player.unMute(); } catch (e) {} applyVolume(); }
+    schedulePlaybackWatch(0);
+  }
+  function loadSource(input, opts) {
+    // 2026-12-26: 再生リスト対応を廃止し、単体動画・ライブのみ再生する。
+    // list=付きURLは動画IDがあればその動画を単体再生し、動画IDが無ければ
+    // 現在の再生を壊さず理由を表示する（真っ暗にしない）。
+    var vid = extractVideoId(input);
+    if (!vid) {
+      if (extractPlaylistId(input)) {
+        showPlayerStatus("再生リストには対応していません。動画のURLを送ってください");
+      }
+      return false;
+    }
+    videoId = vid;
+    playlistErrorStreak = 0;
+    singleErrorRetries = 0;
+    if (isBgMode() && !(opts && opts.forcePlay)) {
+      // bgモード: 表示だけ更新して再生しない
+      try { localStorage.setItem(STORAGE_KEY, vid); } catch (e) {}
+      enterBgStandby(vid);
+      return true;
+    }
+    bgStandby = false;
+    beginPlaybackWatch(vid, null);
+    try { localStorage.setItem(STORAGE_KEY, vid); } catch (e) {}
+    if (player && typeof player.loadVideoById === "function") {
+      muteForAutoplay();
+      try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
+      try { player.loadVideoById({ videoId: vid }); } catch (e) {}
+      muteForAutoplay();
+      // キュー止まり（cued）になることがあるため再生を促す
+      [400, 1200].forEach(function (ms) {
+        setTimeout(function () {
+          if (bgStandby) return; // bgモードへ切替済みなら再生を促さない
+          if (!player || expectedContentId !== vid || expectedPlaylistId) return;
+          try {
+            var st = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
+            if (st === -1 || st === 5 || st === 2) {
+              muteForAutoplay();
+              player.playVideo();
+            }
+          } catch (e) {}
+          schedulePlaybackWatch(0);
+        }, ms);
+      });
+    }
+    return true;
+  }
+
+  // 動画ID: URLパラメータ > localStorage > 定数
+  function resolveVideoId() {
+    var params = new URLSearchParams(location.search);
+    var fromUrl = extractVideoId(params.get("v"));
+    if (fromUrl) return fromUrl;
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY) || "";
+      if (raw.indexOf("list:") === 0) {
+        // 保存済み再生リストは単体へ移行する。既知リストは保存位置の曲を
+        // 単体再生し、未知リストは既定動画へ。設定・プリセットは保持する。
+        var savedListId = raw.slice(5);
+        var qIds0 = queueIds(savedListId);
+        var migratedId = (qIds0 && qIds0.length)
+          ? qIds0[queueSavedIndex(savedListId)] : DEFAULT_VIDEO_ID;
+        try { localStorage.setItem(STORAGE_KEY, migratedId); } catch (e) {}
+        return migratedId;
+      }
+      var saved = extractVideoId(raw);
+      if (saved) return saved;
+    } catch (e) { /* localStorage不可でも続行 */ }
+    return DEFAULT_VIDEO_ID;
+  }
+
+  var videoId = resolveVideoId();
+  // 動画の確認はしない（2026-12-27、真輝の指示）。広告もそのまま
+  // 表示・再生し、映像を隠して本編を待つことはしない。代わりに
+  // 再生が止まったことだけを見張り、止まったら送られた動画を
+  // 再読み込みする（playbackWatch）。
+  var expectedContentId = videoId;
+  var expectedPlaylistId = null; // 再生リスト対応廃止（2026-12-26）
+  var playbackGeneration = 0;    // 切替世代（古い監視結果を破棄）
+  var playbackWatchTimer = null;
+  var playerError = false;
+  var playlistErrorStreak = 0; // 連続エラー曲数（上限で停止し無限スキップ防止）
+  var playlistSkipTimer = null;
+  var playlistSkipToken = 0; // スキップ検証タイマーの世代（新しいエラー/切替で無効化）
+  var lastKnownPlaylistIndex = -1; // getPlaylistIndexが取れない時の次曲計算用
+  var singleErrorRetries = 0; // 単体動画エラー時の再試行回数（上限3）
+  var singleRetryTimer = null;
+  function playerErrorText(code) {
+    var reasons = {
+      2: "パラメータ不正", 5: "HTML5プレイヤーエラー",
+      100: "動画が見つからない／非公開",
+      101: "埋め込み再生が許可されていない動画",
+      150: "埋め込み再生が許可されていない動画",
+      153: "リファラー不足で埋め込みを拒否された"
+    };
+    return "再生エラー " + code + (reasons[code] ? "（" + reasons[code] + "）" : "");
+  }
+  function showPlayerError(code, action) {
+    var el = document.getElementById("player-error");
+    if (!el) return;
+    el.textContent = playerErrorText(code) + (action ? " — " + action : "");
+    el.classList.add("show");
+  }
+  function hidePlayerError() {
+    var el = document.getElementById("player-error");
+    if (el) el.classList.remove("show");
+  }
+  // ステータス表示（エラーバナーと共用）。
+  // playerError 表示中は上書きしない。
+  function showPlayerStatus(text) {
+    if (playerError) return;
+    var el = document.getElementById("player-error");
+    if (!el) return;
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.add("show");
+  }
+  // 再生停止の見張り: 再生位置 getCurrentTime() の進行だけを見る。
+  // 見張りは長めにする（2026-12-27、真輝の指示。短いと再読み込みの
+  // たびに広告が入ってしまうため）: 再生中でない状態で15秒進まなければ
+  // 再生を促し、60秒進まなければ送られた動画を再読み込みする。
+  // 自分で一時停止したときと再生終了後は対象外。
+  var progressVideoId = null;   // 監視対象の動画ID
+  var lastProgressTime = -1;    // 最後に見た再生位置（秒）
+  var lastProgressAt = Date.now(); // 再生が進んでいた／読み込み始めた時刻
+  var lastProgressObservedAt = 0;  // 実際に位置が進んだのを見た時刻
+  var freezeStage = 0;          // 0:正常 1:playVideo済
+  var lastStallReloadAt = 0;    // 停止起因の再読み込み頻度制限用
+  var userPaused = false;       // カードで自分で一時停止したか
+  var playbackEnded = false;    // ループなしで再生終了したか
+  var lastWatchState = -1;      // 前回の再生状態（広告終了の検知用）
+
+  // 読み込み直後だけミュートする（iOSで自動再生を始めるため）。
+  // 再生が始まったら playbackWatch が音声ON希望に合わせて解除する。
+  function muteForAutoplay() {
+    if (!player || typeof player.mute !== "function") return;
+    try { player.mute(); } catch (e) {}
+  }
+  // 音を出す経路。ユーザーが音声ONなら、広告中でも解除する。
+  function maybeUnmute() {
+    if (muted) return;
+    if (!player || typeof player.unMute !== "function") return;
+    try {
+      player.unMute();
+    } catch (e) {}
+    applyVolume();
+  }
+  // 音量適用の唯一の経路（iOSでは仕様上JSから音量変更できず無効。
+  // PC等ではミュート解除時・スライダー操作時・プリセット適用時に効く）
+  function applyVolume() {
+    if (!player || typeof player.setVolume !== "function") return;
+    if (muted) return;
+    try {
+      if (typeof settings !== "undefined" && settings) {
+        player.setVolume(Math.max(0, Math.min(100, Number(settings.volume) || 0)));
+      }
+    } catch (e) {}
+  }
+  // 字幕制御: cc_load_policy=0 は「ユーザー設定に従う」意味で、端末/アカウント側で
+  // 字幕ONだと埋め込みでも出てしまう。そのためモジュール自体を unload し、
+  // トラック選択も空にして、切替・広告後・状態変化のたびに再適用する。
+  function captionsWanted() {
+    try { return !!(typeof settings !== "undefined" && settings && settings.captions); }
+    catch (e) { return false; }
+  }
+  function applyCaptions(target) {
+    var pl = target || (typeof player !== "undefined" ? player : null);
+    if (!pl) return;
+    if (captionsWanted()) {
+      try { if (typeof pl.loadModule === "function") pl.loadModule("captions"); } catch (e) {}
+      try { if (typeof pl.loadModule === "function") pl.loadModule("cc"); } catch (e) {}
+      try {
+        var list = (typeof pl.getOption === "function") ? pl.getOption("captions", "tracklist") : null;
+        if (list && list.length && typeof pl.setOption === "function") {
+          pl.setOption("captions", "track", list[0]);
+        }
+      } catch (e) {}
+    } else {
+      try { if (typeof pl.setOption === "function") pl.setOption("captions", "track", {}); } catch (e) {}
+      try { if (typeof pl.setOption === "function") pl.setOption("cc", "track", {}); } catch (e) {}
+      try { if (typeof pl.unloadModule === "function") pl.unloadModule("captions"); } catch (e) {}
+      try { if (typeof pl.unloadModule === "function") pl.unloadModule("cc"); } catch (e) {}
+    }
+  }
+  // 字幕モジュールは動画開始後に遅れて読み込まれることがあるため、少し置いて再適用
+  function applyCaptionsSoon(target) {
+    applyCaptions(target);
+    [400, 1200, 3000].forEach(function (ms) {
+      setTimeout(function () { applyCaptions(target); }, ms);
+    });
+  }
+  // 動画切替・再読み込み・ループ再開の入口: 世代を進め、停止の
+  // 見張りを読み込み開始時点から数え直す。映像は隠さない。
+  function beginPlaybackWatch(expId, expListId) {
+    playbackGeneration++;
+    // 再生リスト対応廃止: expListIdは無視し、常に単体動画として扱う。
+    queueListId = null;
+    if (queueSkipTimer) { clearTimeout(queueSkipTimer); queueSkipTimer = null; }
+    expectedContentId = expId || videoId || null;
+    expectedPlaylistId = null;
+    playerError = false;
+    userPaused = false;
+    playbackEnded = false;
+    lastWatchState = -1;
+    progressVideoId = null;
+    lastProgressTime = -1;
+    lastProgressAt = Date.now();
+    lastProgressObservedAt = 0;
+    freezeStage = 0;
+    playlistSkipToken++; // 進行中のスキップ検証を無効化（onErrorはこの後に新規発行）
+    if (!expListId) lastKnownPlaylistIndex = -1;
+    hidePlayerError();
+    muteForAutoplay();
+    applyCaptionsSoon();
+    schedulePlaybackWatch(0);
+  }
+  // 再生リスト開始の共通入口。ミュート開始（iOS自動再生条件）＋
+  // loadPlaylist後に playVideo を数回促す（iOSでキュー止まりになる対策）。
+  // キュー方式プレイリスト開始。index省略時は保存済みの続き位置から。
+  function startQueuePlaylist(listId, index) {
+    var ids = queueIds(listId);
+    if (!ids || !ids.length) return false;
+    queueListId = listId;
+    playlistErrorStreak = 0;
+    playQueueAt(typeof index === "number" && index >= 0 ? index : queueSavedIndex(listId));
+    return true;
+  }
+  // キューの指定曲を単体動画として再生する。位置はlocalStorageに保存し
+  // 再起動後も続きから。スキップ中（連続エラー中）はバナーに試行中の
+  // 曲番号を表示する。
+  function playQueueAt(index) {
+    var ids = queueListId ? queueIds(queueListId) : null;
+    if (!ids || !ids.length) return;
+    var n = ids.length;
+    queueIndex = ((index % n) + n) % n;
+    queueSaveIndex();
+    videoId = ids[queueIndex];
+    if (queueSkipTimer) { clearTimeout(queueSkipTimer); queueSkipTimer = null; }
+    beginPlaybackWatch(videoId, queueListId);
+    if (playlistErrorStreak > 0) {
+      showPlayerStatus("再生リスト " + (queueIndex + 1) + "/" + n +
+        "曲目を試行中（" + playlistErrorStreak + "曲連続エラーでスキップ中）");
+    }
+    if (!player || typeof player.loadVideoById !== "function") return;
+    muteForAutoplay();
+    try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
+    try { player.loadVideoById({ videoId: videoId }); } catch (e) {}
+    muteForAutoplay();
+    var wantId = videoId;
+    [400, 1200].forEach(function (ms) {
+      setTimeout(function () {
+        if (bgStandby) return;
+        if (!player || !isQueueMode() || expectedContentId !== wantId) return;
+        try {
+          var st = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
+          if (st === -1 || st === 5 || st === 2) player.playVideo();
+        } catch (e) {}
+        muteForAutoplay();
+        schedulePlaybackWatch(0);
+      }, ms);
+    });
+    schedulePlaybackWatch(0);
+  }
+  function queueAdvance(delta) {
+    if (!isQueueMode()) return;
+    playQueueAt(queueIndex + (delta || 1));
+  }
+  function startPlaylist(listId, index) {
+    if (queueIds(listId)) { // キューリストはloadPlaylistを使わない
+      if (queueListId === listId && typeof index === "number" && index >= 0) {
+        playQueueAt(index);
+      } else {
+        startQueuePlaylist(listId, typeof index === "number" && index >= 0 ? index : undefined);
+      }
+      return;
+    }
+    if (!player || typeof player.loadPlaylist !== "function") return;
+    lastKnownPlaylistIndex = index >= 0 ? index : 0;
+    muteForAutoplay();
+    try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
+    try { if (typeof player.setShuffle === "function") player.setShuffle(false); } catch (e) {}
+    try {
+      player.loadPlaylist({ list: listId, listType: "playlist",
+        index: index >= 0 ? index : 0, startSeconds: 0 });
+    } catch (e) {}
+    muteForAutoplay();
+    [400, 1200].forEach(function (ms) {
+      setTimeout(function () {
+        if (bgStandby) return;
+        if (!player || expectedPlaylistId !== listId) return;
+        try {
+          var st = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
+          if (st === -1 || st === 5 || st === 2) player.playVideo();
+        } catch (e) {}
+        muteForAutoplay();
+        schedulePlaybackWatch(0);
+      }, ms);
+    });
+  }
+  // エラー曲から確実に次曲へ進む。nextVideo() はエラー状態だと
+  // 効かないことがある（エラー150のまま止まる）ため、indexを明示して
+  // playVideoAt し、1秒後に曲が変わっていなければ loadPlaylist の
+  // index指定で読み直す。それでも同じ曲なら次のindexへ段階的に進める。
+  // indexが取れない場合は直近に分かっていたindex、それも無ければ
+  // 連続エラー数（開始曲からのオフセット）から次indexを推定する。
+  function advancePlaylist(listId, fromIdx, ids, fromVideoId) {
+    if (queueIds(listId)) { queueAdvance(1); return queueIndex; }
+    if (!player || expectedPlaylistId !== listId) return -1;
+    var base = (typeof fromIdx === "number" && fromIdx >= 0) ? fromIdx
+      : lastKnownPlaylistIndex;
+    var nextIdx = base >= 0 ? base + 1 : Math.max(1, playlistErrorStreak);
+    if (ids && ids.length) nextIdx %= ids.length;
+    var token = ++playlistSkipToken;
+    var attempt = 0;
+    var waitedEmpty = false;
+    function verify() {
+      if (expectedPlaylistId !== listId || playlistSkipToken !== token) return;
+      var curId = "", curIdx = -1;
+      try { curId = (player.getVideoData() || {}).video_id || ""; } catch (e) {}
+      try { curIdx = player.getPlaylistIndex(); } catch (e) {}
+      if (curIdx >= 0) lastKnownPlaylistIndex = curIdx;
+      var moved = curIdx === nextIdx ||
+        (curId && fromVideoId && curId !== fromVideoId) ||
+        (curId && ids && ids[nextIdx] === curId);
+      if (moved) return;
+      if (!curId && !waitedEmpty) { // 遷移中の可能性: 1回だけ待つ
+        waitedEmpty = true;
+        setTimeout(verify, 1000);
+        return;
+      }
+      attempt++;
+      if (attempt === 1) {
+        // playVideoAtが効かなかった: 明示indexでリストを読み直す
+        startPlaylist(listId, nextIdx);
+        setTimeout(verify, 1200);
+      } else if (attempt <= 3) {
+        // それでも同じ曲: さらに次のindexへ進める
+        nextIdx++;
+        if (ids && ids.length) nextIdx %= ids.length;
+        startPlaylist(listId, nextIdx);
+        setTimeout(verify, 1200);
+      }
+    }
+    lastKnownPlaylistIndex = nextIdx;
+    muteForAutoplay();
+    var usedPlayAt = false;
+    if (typeof player.playVideoAt === "function") {
+      try { player.playVideoAt(nextIdx); usedPlayAt = true; } catch (e) {}
+    }
+    if (!usedPlayAt) {
+      attempt = 1; // 読み直し済み扱い: 次の検証失敗でさらに次indexへ
+      startPlaylist(listId, nextIdx);
+    }
+    muteForAutoplay();
+    schedulePlaybackWatch(0);
+    setTimeout(verify, 1000);
+    return nextIdx;
+  }
+  function schedulePlaybackWatch(delay) {
+    if (playbackWatchTimer) clearTimeout(playbackWatchTimer);
+    var gen = playbackGeneration;
+    playbackWatchTimer = setTimeout(function () { playbackWatch(gen); }, delay);
+  }
+  /*STALL-EVAL-START*/
+  // 停止判定（純関数）。戻り値: "ok" | "play" | "reload" | "skip"
+  // s: {state, stalledMs, freezeStage, sinceReloadMs, userPaused,
+  //     playbackEnded, playerError, otherPlaying}
+  // otherPlaying: 送られた動画とは別のもの（広告など）が再生中。
+  // 広告中は本編の再生位置が進まないことがあるため、再生中（state=1）
+  // の間は位置が止まっていても広告の可能性を優先し、10分止まり続けた
+  // ときだけ再読み込みする（短い間隔で再読み込みすると、そのたびに
+  // 広告が入ってしまう）。
+  function evaluateStall(s) {
+    if (s.userPaused || s.playbackEnded || s.playerError) return "skip";
+    if (s.otherPlaying) return "ok";
+    if (s.state === 1) {
+      return (s.stalledMs >= 600000 && s.sinceReloadMs >= 60000)
+        ? "reload" : "ok";
+    }
+    if (s.stalledMs >= 60000 && s.sinceReloadMs >= 60000) return "reload";
+    if (s.stalledMs >= 15000 && s.freezeStage < 1) return "play";
+    return "ok";
+  }
+  /*STALL-EVAL-END*/
+  // 再生が止まったことだけを見張る。動画の確認はしないので、広告も
+  // そのまま流れ、再生が始まればすぐ音も出る。再生中でない状態で
+  // 位置が15秒進まなければ再生を促し、60秒進まなければ送られた動画を
+  // 再読み込みする（通常動画は止まった位置付近から、ライブは
+  // ライブエッジから）。再生中は広告の可能性があるため10分待つ。
+  function playbackWatch(gen) {
+    if (gen !== playbackGeneration) return; // 古い世代の結果は破棄
+    if (bgStandby) { schedulePlaybackWatch(1000); return; } // 表示のみ: 見張らない
+    if (!player || typeof player.getPlayerState !== "function") {
+      schedulePlaybackWatch(1000);
+      return;
+    }
+    var now = Date.now();
+    var state = -1, cur = "", isLive = false, t = -1;
+    try {
+      state = player.getPlayerState();
+      var data = (typeof player.getVideoData === "function")
+        ? (player.getVideoData() || {}) : {};
+      cur = data.video_id || "";
+      isLive = !!data.isLive;
+      if (typeof player.getCurrentTime === "function") {
+        t = player.getCurrentTime() || 0;
+      }
+    } catch (e) {
+      schedulePlaybackWatch(1000);
+      return;
+    }
+    if (gen !== playbackGeneration) return;
+    if (state !== lastWatchState) {
+      // 再生中→それ以外への遷移（広告終了など）では、広告中に位置が
+      // 止まっていた分を持ち越さず、停止の数え直しをここから始める。
+      // そうしないと広告が終わった瞬間に再読み込みして次の広告になる。
+      if (lastWatchState === 1 && state !== 1 &&
+          now - lastProgressAt >= 15000) {
+        lastProgressAt = now;
+        freezeStage = 0;
+      }
+      lastWatchState = state;
+    }
+    var otherPlaying = state === 1 && !!cur && !!expectedContentId &&
+      cur !== expectedContentId;
+    var advanced = false;
+    if (state === 1 && t >= 0) {
+      if (lastProgressTime >= 0 && Math.abs(t - lastProgressTime) >= 0.5) {
+        advanced = true;
+      }
+      // 位置が進んだ／別のもの（広告）が再生中なら止まっていない
+      if (advanced || otherPlaying) {
+        lastProgressAt = now;
+        lastProgressObservedAt = now;
+        freezeStage = 0;
+        if (!playerError) hidePlayerError();
+      }
+      if (advanced || lastProgressTime < 0 || otherPlaying) {
+        lastProgressTime = t;
+        progressVideoId = cur || expectedContentId;
+      }
+      // 再生が始まったらすぐ音を出す（広告中でも待たない）
+      if (!muted && typeof player.isMuted === "function") {
+        try { if (player.isMuted()) maybeUnmute(); } catch (e) {}
+      } else {
+        maybeUnmute();
+      }
+    }
+    var action = evaluateStall({
+      state: state,
+      stalledMs: now - lastProgressAt,
+      freezeStage: freezeStage,
+      sinceReloadMs: lastStallReloadAt ? now - lastStallReloadAt : Infinity,
+      userPaused: userPaused,
+      playbackEnded: playbackEnded,
+      playerError: playerError,
+      otherPlaying: otherPlaying
+    });
+    if (action === "reload") {
+      lastStallReloadAt = now;
+      var resumeSec = (!isLive && lastProgressTime > 5) ? lastProgressTime : 0;
+      reloadCurrentSource(resumeSec);
+      return; // beginPlaybackWatch が見張りを数え直して再開する
+    }
+    if (action === "play") {
+      freezeStage = 1;
+      // 音声ONのまま止まった場合は、一度ミュートして再生を始めやすくし、
+      // 再生が始まったら上の処理で音を戻す
+      muteForAutoplay();
+      try { if (typeof player.playVideo === "function") player.playVideo(); } catch (e) {}
+    }
+    schedulePlaybackWatch(1000);
+  }
+  var player = null;
+  // ユーザーの音声ON希望はデフォルトON。読み込み直後だけ自動再生のため
+  // 無音にし、再生が始まったらmaybeUnmuteで解除する（広告中でも待たない）
+  var muted = false;
+
+  // YouTube IFrame Player API 読み込み
+  var tag = document.createElement("script");
+  tag.src = "https://www.youtube.com/iframe_api";
+  document.head.appendChild(tag);
+
+  window.onYouTubeIframeAPIReady = function () {
+    // iOSホーム画面PWAではリファラーが送られず、YouTube埋め込みが
+    // エラー153（HTTPリファラー不足）で拒否されることがある。
+    // YT.Playerにdivを渡すとiframeはAPI側で生成され referrerpolicy を
+    // 指定できないため、referrerpolicy付きiframeを自前で作って渡す。
+    // あわせて origin / widget_referrer を明示して埋め込み元を伝える。
+    var origin = (location.protocol === "http:" || location.protocol === "https:")
+      ? location.origin : "";
+    var vars = {
+      autoplay: isBgMode() ? 0 : 1,
+      mute: 1,               // iOSではミュート開始でないと自動再生できない
+      controls: 0,
+      loop: 1,
+      playlist: videoId,     // ループにはplaylist指定が必要
+      playsinline: 1,        // iOSでインライン再生
+      rel: 0,
+      modestbranding: 1,
+      iv_load_policy: 3,
+      cc_load_policy: captionsWanted() ? 1 : 0,
+      fs: 0,
+      disablekb: 1,
+      enablejsapi: 1
+    };
+    if (origin) {
+      vars.origin = origin;
+      vars.widget_referrer = location.href;
+    }
+    var qs = Object.keys(vars).map(function (k) {
+      return encodeURIComponent(k) + "=" + encodeURIComponent(vars[k]);
+    }).join("&");
+    var frame = document.createElement("iframe");
+    frame.id = "player";
+    frame.src = "https://www.youtube.com/embed/" + encodeURIComponent(videoId) + "?" + qs;
+    frame.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+    frame.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture");
+    frame.setAttribute("allowfullscreen", "");
+    frame.title = "YouTube";
+    var holder = document.getElementById("player");
+    if (holder && holder.parentNode) holder.parentNode.replaceChild(frame, holder);
+    player = new YT.Player("player", {
+      videoId: videoId,
+      playerVars: vars,
+      events: {
+        onReady: function (e) {
+          window.__playerReady = true; // 遠隔同期の適用可否判定用
+          try {
+            var f = (typeof e.target.getIframe === "function") ? e.target.getIframe() : null;
+            if (f) f.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+          } catch (err) {}
+          e.target.mute();
+          try { if (typeof settings !== "undefined" && settings) e.target.setVolume(settings.volume); } catch (err) {}
+          applyCaptionsSoon(e.target);
+          if (isBgMode()) enterBgStandby(videoId); // 開いただけでは再生しない
+          else e.target.playVideo();
+          schedulePlaybackWatch(0);
+        },
+        onApiChange: function (e) {
+          // 字幕モジュールが読み込まれた瞬間に消す（遅れて出る字幕対策）
+          applyCaptions(e.target);
+        },
+        onStateChange: function (e) {
+          applyCaptions(e.target);
+          if (bgStandby) return; // 表示のみ: 終了・ループ再開でも再生しない
+          if (e.data === YT.PlayerState.PLAYING || e.data === YT.PlayerState.BUFFERING) {
+            applyCaptionsSoon(e.target);
+          }
+          if (e.data === YT.PlayerState.ENDED && isQueueMode()) {
+            // 曲終了で次曲へ（末尾で先頭へ戻る）。ENDED二重発火ガード付き
+            var endedKey = queueIndex + ":" + expectedContentId;
+            if (queueEndedGuard !== endedKey) {
+              queueEndedGuard = endedKey;
+              setTimeout(function () { queueEndedGuard = ""; }, 3000);
+              playlistErrorStreak = 0;
+              queueAdvance(1);
+            }
+            return;
+          }
+          if (e.data === YT.PlayerState.ENDED && window.__clockLoop !== false) {
+            var atPlaylistEnd = false;
+            if (expectedPlaylistId) {
+              try {
+                var ids = e.target.getPlaylist() || [];
+                atPlaylistEnd = ids.length > 0 &&
+                  e.target.getPlaylistIndex() >= ids.length - 1;
+              } catch (err) {}
+            }
+            if (!expectedPlaylistId || atPlaylistEnd) {
+              // ループ再開も切替として扱い、停止の見張りを数え直す
+              beginPlaybackWatch(expectedPlaylistId ? null : expectedContentId, expectedPlaylistId);
+              if (expectedPlaylistId && typeof e.target.playVideoAt === "function") {
+                e.target.playVideoAt(0);
+              } else {
+                e.target.seekTo(0); e.target.playVideo();
+              }
+              muteForAutoplay();
+              return;
+            }
+          }
+          if (e.data === YT.PlayerState.ENDED && window.__clockLoop === false) {
+            playbackEnded = true; // 終了した動画を停止とみなして再読み込みしない
+          }
+          // 状態変化のたびに停止の見張りを即時確認する
+          schedulePlaybackWatch(0);
+        },
+        onError: function (e) {
+          // 再生不可（101/150=埋め込み禁止、100=削除/非公開、
+          // 153=リファラー不足で埋め込み拒否 等）。
+          // 黒画面のまま理由不明にならないよう、エラー内容を小さく表示する。
+          // 再生リスト中は次曲へ自動スキップ（153は全曲で起きる可能性が
+          // 高いので3曲で打ち切り）。連続上限で全滅とみなして止める。
+          // 単体動画は最大3回まで再読み込みで再試行する。
+          var code = (e && e.data != null) ? e.data : "?";
+          muteForAutoplay();
+          if (bgStandby) {
+            // 表示のみの間はエラー再試行で再生を始めない
+            showPlayerError(code, "再生ボタンを押すと再生します");
+            playerError = true;
+            return;
+          }
+          if (isQueueMode() && player) {
+            // 埋め込み禁止（101/150）等の曲は次曲へスキップ。全曲まで
+            // 試行可だが、高速スキップで止まらないよう間隔を空ける。
+            if (queueSkipTimer) return; // 同じ曲のエラー二重発火を無視
+            playlistErrorStreak++;
+            var qIds2 = queueIds(queueListId);
+            if (playlistErrorStreak >= qIds2.length) {
+              showPlayerError(code, "全" + qIds2.length +
+                "曲とも再生できませんでした。アプリを再起動してください");
+              playerError = true;
+              schedulePlaybackWatch(1000);
+              return;
+            }
+            var nextIdx = (queueIndex + 1) % qIds2.length;
+            showPlayerError(code, "次の曲へスキップします（" +
+              (nextIdx + 1) + "/" + qIds2.length + "曲目を試行、" +
+              playlistErrorStreak + "曲連続エラー）");
+            var skipDelay = 500 + Math.min(playlistErrorStreak, 10) * 100;
+            queueSkipTimer = setTimeout(function () {
+              queueSkipTimer = null;
+              if (isQueueMode()) queueAdvance(1);
+            }, skipDelay);
+            return;
+          }
+          if (expectedPlaylistId && player) {
+            playlistErrorStreak++;
+            var ids = null, idx = -1;
+            try { ids = player.getPlaylist(); } catch (err) {}
+            try { idx = player.getPlaylistIndex(); } catch (err) {}
+            var limit = (ids && ids.length) ? Math.min(20, ids.length) : 20;
+            if (code === 153) limit = Math.min(limit, 3);
+            if (playlistErrorStreak < limit) {
+              var listId = expectedPlaylistId;
+              var fromVideoId = "";
+              try { fromVideoId = (player.getVideoData() || {}).video_id || ""; } catch (err) {}
+              if (idx >= 0) lastKnownPlaylistIndex = idx;
+              beginPlaybackWatch(null, listId);
+              showPlayerError(code, "次の曲へスキップします（" +
+                playlistErrorStreak + "曲連続エラー）");
+              if (playlistSkipTimer) clearTimeout(playlistSkipTimer);
+              // 250msで明示index指定の次曲送りへ（advancePlaylistが
+              // playVideoAt→検証→loadPlaylist読み直しまで面倒を見る）
+              playlistSkipTimer = setTimeout(function () {
+                advancePlaylist(listId, idx, ids, fromVideoId);
+              }, 250);
+              return;
+            }
+            playlistSkipToken++; // 上限到達: 進行中のスキップ検証も止める
+            if (playlistSkipTimer) clearTimeout(playlistSkipTimer);
+            showPlayerError(code, code === 153
+              ? "リファラーが届いていない可能性があります。アプリを再起動してください"
+              : playlistErrorStreak + "曲連続で再生できなかったため停止しました");
+          } else if (player && singleErrorRetries < 3) {
+            singleErrorRetries++;
+            var retryNo = singleErrorRetries;
+            showPlayerError(code, "再試行します（" + retryNo + "/3）");
+            if (singleRetryTimer) clearTimeout(singleRetryTimer);
+            singleRetryTimer = setTimeout(function () {
+              if (expectedPlaylistId) return;
+              var keep = singleErrorRetries;
+              reloadCurrentSource();
+              singleErrorRetries = keep; // beginPlaybackWatch経由でも回数を維持
+              showPlayerError(code, "再試行中（" + retryNo + "/3）");
+            }, 3000);
+          } else {
+            showPlayerError(code, "再試行しても再生できませんでした。別の動画を選んでください");
+          }
+          playerError = true;
+          muteForAutoplay();
+          schedulePlaybackWatch(1000);
+        }
+      }
+    });
+  };
+
+  // 現在の動画・ライブを再生（ライブはライブエッジへ寄せてから再生）
+  function flashBtn(btn, mark) {
+    var orig = btn.textContent;
+    btn.textContent = mark;
+    setTimeout(function () { btn.textContent = orig; }, 900);
+  }
+  var playBtn = document.getElementById("play-btn");
+  playBtn.addEventListener("click", function () {
+    flashBtn(playBtn, "✓");
+    if (bgStandby) { startBgPlayback(); return; }
+    userPaused = false;
+    playbackEnded = false;
+    if (!player || typeof player.playVideo !== "function") return;
+    try {
+      var state = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
+      var data = (typeof player.getVideoData === "function") ? (player.getVideoData() || {}) : {};
+      var dur = (typeof player.getDuration === "function") ? (player.getDuration() || 0) : 0;
+      if (state === 0 || state === 5 || state === -1) {
+        // 終了/キュー済み/未開始は読み込み直して再生する
+        reloadCurrentSource();
+        return;
+      }
+      if (data.isLive && dur > 0 && typeof player.seekTo === "function") {
+        player.seekTo(Math.max(0, dur - 5), true);
+      }
+      player.playVideo();
+    } catch (e) {}
+    freezeStage = 0;
+    lastProgressAt = Date.now();
+    maybeUnmute();
+    schedulePlaybackWatch(0);
+  });
+  // 現在の動画・ライブを再読み込み。startSeconds指定時はその位置付近から
+  // （停止からの復旧用。ライブは0でライブエッジから）。
+  function reloadCurrentSource(startSeconds) {
+    if (bgStandby) { startBgPlayback(); return; }
+    var expId = expectedContentId || videoId;
+    var expListId = expectedPlaylistId;
+    var listIndex = 0;
+    if (expListId && player && typeof player.getPlaylistIndex === "function") {
+      try { var li = player.getPlaylistIndex(); if (li >= 0) listIndex = li; } catch (e) {}
+    }
+    playlistErrorStreak = 0;
+    beginPlaybackWatch(expListId ? null : expId, expListId);
+    if (!player) return;
+    try {
+      if (isQueueMode()) {
+        playQueueAt(queueIndex);
+      } else if (expListId) {
+        startPlaylist(expListId, listIndex);
+      } else if (expId && typeof player.loadVideoById === "function") {
+        player.loadVideoById({ videoId: expId,
+          startSeconds: startSeconds > 0 ? startSeconds : 0 });
+      } else if (typeof player.playVideo === "function") {
+        player.playVideo();
+      }
+    } catch (e) {}
+    muteForAutoplay();
+  }
+  var reloadBtn = document.getElementById("reload-btn");
+  reloadBtn.addEventListener("click", function () {
+    flashBtn(reloadBtn, "✓");
+    reloadCurrentSource();
+  });
+  // 音声ON/OFF（ユーザーのタップが起点なのでiOSでも解除できる）
+  var muteBtn = document.getElementById("mute-btn");
+  muteBtn.addEventListener("click", function () {
+    if (muted) {
+      muted = false;
+      muteBtn.textContent = "🔊";
+      if (!bgStandby && !userPaused && !playbackEnded &&
+          player && typeof player.playVideo === "function") {
+        try { player.playVideo(); } catch (e) {}
+      }
+      if (!bgStandby) maybeUnmute();
+      schedulePlaybackWatch(0);
+    } else {
+      muteForAutoplay(); muted = true;
+      muteBtn.textContent = "🔇";
+    }
+  });
+  // iOSの自動再生制約で初回unMuteが効かなかった場合の救済:
+  // 画面のどこかをタップしたら（ユーザージェスチャとして）解除を再試行する。
+  // 音声OFF希望（muted=true）のときは何もしない
+  document.addEventListener("pointerdown", function () {
+    if (muted || bgStandby) return; // bgモード表示中はタップで再生を始めない
+    if (!userPaused && !playbackEnded &&
+        player && typeof player.playVideo === "function") {
+      try { player.playVideo(); } catch (e) {}
+    }
+    maybeUnmute();
+  });
+
+  // 時計設定
+  var SETTINGS_KEY = "youtube-clock-settings";
+  var SETTINGS_VERSION = 3;
+  var PRESET_MAX = 20; // プリセット上限（＋ボタンで追加）
+  var FONT_STACKS = {
+    system: '-apple-system, "Hiragino Sans", sans-serif',
+    hiragino: '"Hiragino Sans", -apple-system, sans-serif',
+    maru: '"Hiragino Maru Gothic ProN", "Hiragino Sans", sans-serif',
+    mincho: '"Hiragino Mincho ProN", "Hiragino Serif", serif',
+    helvetica: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+    avenir: '"Avenir Next", Avenir, sans-serif',
+    futura: 'Futura, "Avenir Next", sans-serif',
+    gill: '"Gill Sans", "Gill Sans MT", sans-serif',
+    optima: 'Optima, "Palatino", serif',
+    din: '"DIN Alternate", "DIN Condensed", sans-serif',
+    didot: 'Didot, "Bodoni 72", serif',
+    baskerville: 'Baskerville, "Palatino", serif',
+    palatino: 'Palatino, "Book Antiqua", serif',
+    georgia: 'Georgia, serif',
+    times: '"Times New Roman", Times, serif',
+    typewriter: '"American Typewriter", "Courier New", serif',
+    courier: '"Courier New", Courier, monospace',
+    menlo: 'Menlo, "Courier New", monospace',
+    marker: '"Marker Felt", "Comic Sans MS", sans-serif',
+    noteworthy: 'Noteworthy, "Marker Felt", sans-serif',
+    snell: '"Snell Roundhand", cursive',
+    verdana: 'Verdana, Geneva, sans-serif',
+    trebuchet: '"Trebuchet MS", Verdana, sans-serif',
+    arial: 'Arial, Helvetica, sans-serif'
+  };
+  var defaultLook = {
+    size: 135, weight: "600", color: "#ffffff", opacity: 100,
+    dim: 0, posY: 0, posX: 0, showDate: true, showSeconds: true,
+    hour12: false, padHour: true, shadow: true, autoHide: true,
+    loop: true, blur: 0, dateRatio: 80, gap: -5, dateWeight: "800",
+    letterSpacing: 1,
+    volume: 100, font: "system", layoutOrder: "time-date", align: "center",
+    showWeather: false, hq: true, showPlayer: true, playerAlwaysShow: false,
+    playerX: 0, playerY: 0, playerSize: 100, playerFrost: 50, captions: false, captionMask: false, bgPlayMode: true
+  };
+  var preset2Look = JSON.parse(JSON.stringify(defaultLook));
+  preset2Look.size = 70; preset2Look.posY = -35; preset2Look.posX = -22;
+  var defaults = JSON.parse(JSON.stringify(defaultLook));
+  defaults.presets = [
+    { name: "プリセット1", snapshot: JSON.parse(JSON.stringify(defaultLook)) },
+    { name: "プリセット2", snapshot: JSON.parse(JSON.stringify(preset2Look)) }
+  ];
+  /*MIGRATION-START*/
+  function cloneJson(o) { return JSON.parse(JSON.stringify(o)); }
+  // プリセットの安定ID（削除で番号がずれても壊れない）
+  function makePresetId() {
+    return "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+  // 既存設定を保持したまま移行する（破棄しない）。
+  // - 保存済みの全項目・プリセット（名前/URL/スナップショット）をそのまま残す
+  // - 足りない新項目だけデフォルトで補い、プリセットは5枠まで空きを足す
+  // - レコードOFF化は移行フラグで一度だけ（再度ONにしたら二度と触らない）
+  function migrateSettings(saved, defs, opts) {
+    var s = cloneJson(defs);
+    var hadSaved = !!(saved && typeof saved === "object" && Object.keys(saved).length > 0);
+    if (hadSaved) {
+      for (var k in saved) {
+        if (k !== "presets" && saved[k] !== undefined) s[k] = saved[k];
+      }
+    }
+    var src = (hadSaved && Array.isArray(saved.presets)) ? saved.presets : cloneJson(defs.presets);
+    var mig0 = (hadSaved && saved.__migrations && typeof saved.__migrations === "object")
+      ? saved.__migrations : {};
+    // 旧版（5枠固定）からの初回移行だけ5枠まで補う。以後は保存件数をそのまま
+    // 保持するので、＋で増やした分も✕で減らした分も次回起動で戻らない（上限20）
+    var presetCount = !hadSaved
+      ? src.length
+      : mig0.presetDynamic
+        ? Math.max(1, Math.min(20, src.length))
+        : Math.max(5, Math.min(20, src.length));
+    s.presets = [];
+    var seenIds = {};
+    for (var i = 0; i < presetCount; i++) {
+      var pr = src[i];
+      var entry;
+      // 時計設定プリセット化: URLは持たず、名前と見た目スナップショットだけ保持
+      if (pr && typeof pr === "object") {
+        entry = { name: pr.name || "", snapshot: pr.snapshot || null };
+        if (typeof pr.id === "string" && pr.id) entry.id = pr.id;
+      } else {
+        entry = { name: "", snapshot: null };
+      }
+      if (!entry.id || seenIds[entry.id]) entry.id = makePresetId();
+      seenIds[entry.id] = true;
+      s.presets.push(entry);
+    }
+    var mig = (hadSaved && saved.__migrations && typeof saved.__migrations === "object")
+      ? cloneJson(saved.__migrations) : {};
+    // レコード機能は削除済み: 残っている record 系キーを取り除く
+    delete s.record; delete s.recordSize; delete s.recordX; delete s.recordY;
+    for (var j = 0; j < s.presets.length; j++) {
+      var snap = s.presets[j].snapshot;
+      if (snap && typeof snap === "object") {
+        delete snap.record; delete snap.recordSize;
+        delete snap.recordX; delete snap.recordY;
+        delete snap.schedules; delete snap.scheduleEnabled;
+      }
+    }
+    // スケジュール再生は削除済み: 残っているキーを取り除く（設定・プリセットは保持）
+    delete s.schedules; delete s.scheduleEnabled;
+    // 既存端末への一度だけの移行: プリセット2に指定の見た目（小・上寄せ）を入れる
+    if (hadSaved && opts && opts.local && !mig.clockPresetV2) {
+      while (s.presets.length < 2) s.presets.push({ name: "", snapshot: null, id: makePresetId() });
+      s.presets[1].name = "プリセット2";
+      s.presets[1].snapshot = cloneJson(preset2Look);
+      mig.clockPresetV2 = true;
+    }
+    // バックグラウンド再生モードを基本スタンスに（2026-12-30）:
+    // 既存端末でも初回だけONにし、以後は真輝のOFF選択を尊重する。
+    // プリセット適用でOFFに戻らないようスナップショットも一度だけ揃える。
+    if (opts && opts.local && !mig.bgPlayDefaultOn) {
+      s.bgPlayMode = true;
+      for (var b = 0; b < s.presets.length; b++) {
+        var bsnap = s.presets[b].snapshot;
+        if (bsnap && typeof bsnap === "object") bsnap.bgPlayMode = true;
+      }
+      mig.bgPlayDefaultOn = true;
+    }
+    mig.presetDynamic = true;
+    s.__migrations = mig;
+    s.__version = 3;
+    return s;
+  }
+  // 設定コード短縮化 (YC2): デフォルトと違う値だけ・短いキーで保存。
+  // 旧 YC1 コードもそのまま読み込める。
+  var CODE_KEYS = {
+    size: "s", weight: "w", color: "c", opacity: "o", dim: "d",
+    posY: "y", posX: "x", showDate: "D", showSeconds: "S", hour12: "h",
+    padHour: "P", shadow: "H", autoHide: "A", loop: "L", blur: "b",
+    dateRatio: "r", gap: "g", dateWeight: "W", letterSpacing: "e",
+    volume: "v", font: "f", layoutOrder: "l", align: "a",
+    showWeather: "t", hq: "q", showPlayer: "U", playerAlwaysShow: "K",
+    playerX: "X", playerY: "Y", playerSize: "Z", playerFrost: "F", captions: "C", captionMask: "M", bgPlayMode: "B"
+  };
+  var CODE_KEYS_REV = {};
+  for (var ck in CODE_KEYS) CODE_KEYS_REV[CODE_KEYS[ck]] = ck;
+  function diffFromDefault(obj) {
+    var out = {};
+    if (!obj || typeof obj !== "object") return out;
+    for (var k in CODE_KEYS) {
+      if (obj[k] !== undefined && obj[k] !== defaultLook[k]) out[CODE_KEYS[k]] = obj[k];
+    }
+    return out;
+  }
+  function expandDiff(diff) {
+    var out = cloneJson(defaultLook);
+    if (diff && typeof diff === "object") {
+      for (var k in diff) {
+        var full = CODE_KEYS_REV[k];
+        if (full) out[full] = diff[k];
+      }
+    }
+    return out;
+  }
+  function encodeSettingsCode(payload) {
+    var st = (payload && payload.settings) || {};
+    var compact = { s: diffFromDefault(st) };
+    var presets = Array.isArray(st.presets) ? st.presets : [];
+    var pOut = presets.map(function (pr) {
+      return [pr.name || "", pr.snapshot ? diffFromDefault(pr.snapshot) : null];
+    });
+    var defP = defaults.presets.map(function (pr) {
+      return [pr.name || "", diffFromDefault(pr.snapshot)];
+    });
+    if (JSON.stringify(pOut) !== JSON.stringify(defP)) compact.p = pOut;
+    if (payload && payload.video) compact.v = payload.video;
+    var json = JSON.stringify(compact);
+    return "YC2." + btoa(unescape(encodeURIComponent(json)))
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function decodeSettingsCode(code) {
+    code = String(code || "").trim().replace(/\s+/g, "");
+    if (code.indexOf("YC2.") === 0) {
+      var b64 = code.slice(4).replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      var compact = JSON.parse(decodeURIComponent(escape(atob(b64))));
+      var settings = expandDiff(compact.s);
+      if (Array.isArray(compact.p)) {
+        settings.presets = compact.p.map(function (entry) {
+          return {
+            name: (entry && entry[0]) || "",
+            snapshot: entry && entry[1] ? expandDiff(entry[1]) : null
+          };
+        });
+      } else {
+        settings.presets = cloneJson(defaults.presets);
+      }
+      return { app: "youtube-clock", v: 3, settings: settings, video: compact.v || null };
+    }
+    if (code.indexOf("YC1.") === 0) code = code.slice(4);
+    return JSON.parse(decodeURIComponent(escape(atob(code))));
+  }
+  /*MIGRATION-END*/
+  var settings;
+  var settingsParseFailed = false;
+  try {
+    settings = migrateSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"), defaults, { local: true });
+  } catch (e) {
+    settingsParseFailed = true;
+    settings = migrateSettings({}, defaults);
+  }
+  // 移行結果を即保存（フラグを確定させ、次回以降レコード設定に触らない）
+  if (!settingsParseFailed) {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
+  }
+
+  var clockBox = document.getElementById("clock-box");
+  var timeEl = document.getElementById("time");
+  var dateEl = document.getElementById("date");
+  var overlay = document.getElementById("overlay");
+  var weatherEl = document.getElementById("weather");
+  var weatherText = "";
+  var buttonsEl = document.getElementById("buttons");
+
+  // ガラスカード位置（playerX: vw / playerY: vh のオフセット）。
+  // 画面回転等で画面外に出ないよう、表示だけ画面内に収める
+  // （設定値自体は保持するので、元の向きに戻れば位置も戻る）
+  function applyCardPosition() {
+    var pui = document.getElementById("player-ui");
+    if (!pui) return;
+    if (settings.bgPlayMode) { pui.style.transform = ""; return; }
+    var scale = (settings.playerSize || 100) / 100;
+    if (!(scale > 0) || !isFinite(scale)) scale = 1;
+    var xPx = (settings.playerX || 0) / 100 * window.innerWidth;
+    var yPx = (settings.playerY || 0) / 100 * window.innerHeight;
+    var maxX = Math.max(-8, window.innerWidth - 24 - pui.offsetWidth * scale);
+    xPx = Math.min(maxX, Math.max(-8, xPx));
+    var minY = Math.min(8, -(window.innerHeight - 24 - pui.offsetHeight * scale));
+    yPx = Math.max(minY, Math.min(8, yPx));
+    pui.style.transform = "translate(" + xPx + "px, " + yPx + "px) scale(" + scale + ")";
+  }
+  function applySettings() {
+    var base = Math.min(window.innerWidth, window.innerHeight * 1.6);
+    timeEl.style.fontSize = (base * 0.26 * settings.size / 100) + "px";
+    dateEl.style.fontSize = (base * 0.05 * settings.size / 100 * settings.dateRatio / 100) + "px";
+    weatherEl.style.fontSize = (base * 0.035 * settings.size / 100) + "px";
+    weatherEl.textContent = weatherText;
+    weatherEl.style.display = (settings.showWeather && weatherText) ? "block" : "none";
+    // レイアウト（並び・寄せ・フォント）
+    var isRow = settings.layoutOrder === "row";
+    clockBox.style.flexDirection = isRow ? "row" : "column";
+    clockBox.style.gap = isRow ? "3vw" : "0";
+    var alignFlex = settings.align === "left" ? "flex-start"
+      : settings.align === "right" ? "flex-end" : "center";
+    clockBox.style.alignItems = isRow ? "center" : alignFlex;
+    clockBox.style.justifyContent = isRow ? alignFlex : "center";
+    clockBox.style.textAlign = settings.align || "center";
+    clockBox.style.fontFamily = FONT_STACKS[settings.font] || FONT_STACKS.system;
+    timeEl.style.order = settings.layoutOrder === "date-time" ? "2" : "1";
+    dateEl.style.order = settings.layoutOrder === "date-time" ? "1" : "2";
+    weatherEl.style.order = "3";
+    dateEl.style.marginTop = isRow ? "0" : settings.gap + "vh";
+    // ぼかしの縁の透けを消す最小限の拡大（旧: 常に1.08倍で拡大感が強かった）
+    var blurScale = settings.blur > 0
+      ? 1 + Math.min(0.06, (settings.blur * 2.5) / Math.max(1, Math.min(window.innerWidth, window.innerHeight)))
+      : 1;
+    var wrap = document.getElementById("player-wrap");
+    var hq = settings.hq !== false;
+    document.body.classList.toggle("hq", hq);
+    document.body.classList.toggle("caption-mask", !!settings.captionMask && !settings.captions);
+    wrap.style.filter = settings.blur > 0 ? "blur(" + (settings.blur * (hq ? 2 : 1)) + "px)" : "none";
+    wrap.style.transform = "translate(-50%, -50%) scale(" +
+      ((hq ? 0.5 : 1) * (settings.blur > 0 ? blurScale : 1)) + ")";
+    var bgEl = document.getElementById("bg-image");
+    if (bgEl) {
+      bgEl.style.filter = settings.blur > 0 ? "blur(" + settings.blur + "px)" : "none";
+      bgEl.style.transform = settings.blur > 0 ? "scale(" + blurScale + ")" : "";
+    }
+    timeEl.style.fontWeight = settings.weight;
+    dateEl.style.fontWeight = settings.dateWeight;
+    timeEl.style.letterSpacing = (settings.letterSpacing / 100) + "em";
+    dateEl.style.letterSpacing = (settings.letterSpacing / 100) + "em";
+    document.getElementById("val-letterspacing").textContent = settings.letterSpacing;
+    clockBox.style.color = settings.color;
+    clockBox.style.opacity = settings.opacity / 100;
+    clockBox.style.transform = "translate(" + (settings.posX || 0) + "vw, " + settings.posY + "vh)";
+    clockBox.style.textShadow = settings.shadow ? "0 2px 24px rgba(0,0,0,0.45)" : "none";
+    overlay.style.background = "rgba(0,0,0," + (settings.dim / 100) + ")";
+    dateEl.style.display = settings.showDate ? "" : "none";
+    document.getElementById("val-size").textContent = settings.size + "%";
+    document.getElementById("val-opacity").textContent = settings.opacity + "%";
+    document.getElementById("val-dim").textContent = settings.dim + "%";
+    document.getElementById("val-posy").textContent = settings.posY;
+    document.getElementById("val-posx").textContent = settings.posX || 0;
+    document.getElementById("val-volume").textContent = settings.volume + "%";
+    document.getElementById("val-blur").textContent = settings.blur + "px";
+    document.getElementById("val-dateratio").textContent = settings.dateRatio + "%";
+    document.getElementById("val-gap").textContent = settings.gap;
+    window.__clockLoop = settings.loop;
+    document.body.classList.toggle("bg-mode", !!settings.bgPlayMode);
+    var pui = document.getElementById("player-ui");
+    if (pui) {
+      pui.style.display = (!settings.bgPlayMode && settings.showPlayer === false) ? "none" : "";
+      if (settings.bgPlayMode) { pui.style.opacity = "1"; pui.style.pointerEvents = ""; }
+      // ガラスの曇り具合: 50が従来の見た目（blur18px / saturate1.5 / 背景濃度そのまま）
+      var frost = Number(settings.playerFrost);
+      if (!isFinite(frost)) frost = 50;
+      frost = Math.max(0, Math.min(100, frost));
+      var frostBlur = (frost * 0.36).toFixed(1);
+      var frostSat = (1 + frost / 100).toFixed(2);
+      var frostF = frost / 50;
+      var fa1 = Math.min(0.92, 0.42 * frostF).toFixed(3);
+      var fa2 = Math.min(0.85, 0.28 * frostF).toFixed(3);
+      var fa3 = Math.min(0.60, 0.10 * frostF).toFixed(3);
+      pui.style.webkitBackdropFilter = "blur(" + frostBlur + "px) saturate(" + frostSat + ")";
+      pui.style.backdropFilter = "blur(" + frostBlur + "px) saturate(" + frostSat + ")";
+      pui.style.background = "linear-gradient(160deg, rgba(var(--player-accent), " + fa1 + "), rgba(var(--player-accent2), " + fa2 + ") 70%), rgba(255,255,255," + fa3 + ")";
+      applyCardPosition();
+      // 常時表示ONならカード専用タイマーを止めて即戻す
+      if ((settings.bgPlayMode || settings.playerAlwaysShow) && settings.showPlayer !== false) {
+        if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+        pui.style.opacity = "1";
+        pui.style.pointerEvents = "";
+      }
+    }
+    document.getElementById("val-playerx").textContent = Math.round(settings.playerX || 0);
+    document.getElementById("val-playery").textContent = Math.round(settings.playerY || 0);
+    document.getElementById("val-playersize").textContent = (settings.playerSize || 100) + "%";
+    document.getElementById("val-playerfrost").textContent = Math.round(isFinite(Number(settings.playerFrost)) ? Number(settings.playerFrost) : 50) + "%";
+    tick();
+  }
+  function saveSettings() {
+    try {
+      settings.__version = SETTINGS_VERSION;
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch (e) {}
+  }
+  // プリセット用スナップショット（プリセット自身と管理用キーは含めない）
+  function makeSnapshot() {
+    var snap = {};
+    for (var k in settings) {
+      if (k !== "presets" && k !== "__version" && k !== "__migrations" &&
+          k !== "schedules" && k !== "scheduleEnabled" &&
+          k !== "record" && k !== "recordSize" && k !== "recordX" && k !== "recordY") {
+        snap[k] = settings[k];
+      }
+    }
+    return cloneJson(snap);
+  }
+  function applySnapshot(snap) {
+    if (!snap || typeof snap !== "object") return;
+    var prevBgMode = !!settings.bgPlayMode;
+    var merged = cloneJson(defaults);
+    for (var k in snap) {
+      if (k !== "presets" && k !== "__version" && k !== "__migrations" &&
+          k !== "schedules" && k !== "scheduleEnabled" &&
+          k !== "record" && k !== "recordSize" && k !== "recordX" && k !== "recordY") {
+        merged[k] = snap[k];
+      }
+    }
+    // 旧プリセット（カード位置なし）では現在のカード位置を保持する
+    if (snap.playerX === undefined) merged.playerX = settings.playerX || 0;
+    if (snap.playerY === undefined) merged.playerY = settings.playerY || 0;
+    if (snap.playerSize === undefined) merged.playerSize = settings.playerSize || 100;
+    if (snap.playerFrost === undefined) merged.playerFrost = isFinite(Number(settings.playerFrost)) ? Number(settings.playerFrost) : 50;
+    if (snap.captions === undefined) merged.captions = !!settings.captions;
+    if (snap.captionMask === undefined) merged.captionMask = !!settings.captionMask;
+    if (snap.bgPlayMode === undefined) merged.bgPlayMode = !!settings.bgPlayMode;
+    merged.presets = settings.presets;
+    merged.__migrations = settings.__migrations;
+    merged.__version = SETTINGS_VERSION;
+    settings = merged;
+    applyVolume();
+    applyCaptionsSoon();
+    if (!!settings.bgPlayMode !== prevBgMode && typeof handleBgModeChange === "function") {
+      handleBgModeChange(!!settings.bgPlayMode);
+    }
+  }
+  // URLのあるプリセットでスナップショット未保存のものだけ、現在の設定で補う
+  (function () {
+    if (!Array.isArray(settings.presets)) return;
+    for (var i = 0; i < settings.presets.length; i++) {
+      var pr = settings.presets[i];
+      if (pr && !pr.snapshot) pr.snapshot = makeSnapshot();
+    }
+  })();
+  window.addEventListener("resize", applySettings);
+  window.addEventListener("orientationchange", function () { setTimeout(applySettings, 300); });
+
+  // 設定パネル
+  var panel = document.getElementById("settings-panel");
+  var videoInputDirty = false;
+  document.getElementById("set-video").addEventListener("input", function () {
+    videoInputDirty = true;
+  });
+  function syncPanel() {
+    videoInputDirty = false;
+    document.getElementById("set-video").value = expectedPlaylistId
+      ? "https://youtube.com/playlist?list=" + expectedPlaylistId
+      : videoId;
+    renderPresets();
+    document.getElementById("set-size").value = settings.size;
+    document.getElementById("set-weight").value = settings.weight;
+    document.getElementById("set-color").value = settings.color;
+    document.getElementById("set-opacity").value = settings.opacity;
+    document.getElementById("set-dim").value = settings.dim;
+    document.getElementById("set-posy").value = settings.posY;
+    document.getElementById("set-date").checked = settings.showDate;
+    document.getElementById("set-seconds").checked = settings.showSeconds;
+    document.getElementById("set-12h").checked = settings.hour12;
+    document.getElementById("set-pad").checked = settings.padHour;
+    document.getElementById("set-shadow").checked = settings.shadow;
+    document.getElementById("set-autohide").checked = settings.autoHide;
+    document.getElementById("set-loop").checked = settings.loop;
+    document.getElementById("set-bgmode").checked = !!settings.bgPlayMode;
+    document.getElementById("set-hq").checked = settings.hq !== false;
+    document.getElementById("set-captions").checked = !!settings.captions;
+    document.getElementById("set-captionmask").checked = !!settings.captionMask;
+    document.getElementById("set-player").checked = settings.showPlayer !== false;
+    document.getElementById("set-player-always").checked = !!settings.playerAlwaysShow;
+    document.getElementById("set-playerx").value = Math.round(settings.playerX || 0);
+    document.getElementById("set-playery").value = Math.round(settings.playerY || 0);
+    document.getElementById("set-playersize").value = settings.playerSize || 100;
+    document.getElementById("set-playerfrost").value = isFinite(Number(settings.playerFrost)) ? Number(settings.playerFrost) : 50;
+    document.getElementById("set-blur").value = settings.blur;
+    document.getElementById("set-dateratio").value = settings.dateRatio;
+    document.getElementById("set-gap").value = settings.gap;
+    document.getElementById("set-dateweight").value = settings.dateWeight;
+    document.getElementById("set-letterspacing").value = settings.letterSpacing;
+    document.getElementById("set-posx").value = settings.posX || 0;
+    document.getElementById("set-layout").value = settings.layoutOrder || "time-date";
+    document.getElementById("set-align").value = settings.align || "center";
+    document.getElementById("set-font").value = FONT_STACKS[settings.font] ? settings.font : "system";
+    document.getElementById("set-weather").checked = !!settings.showWeather;
+    document.getElementById("set-volume").value = settings.volume;
+  }
+  document.getElementById("settings-btn").addEventListener("click", function () {
+    var card = document.getElementById("settings-card");
+    card.style.top = ""; card.style.bottom = ""; card.style.maxHeight = ""; // キーボード対策の残りを戻す
+    syncPanel(); panel.classList.add("open");
+  });
+  function closePanel() {
+    var inputVal = document.getElementById("set-video").value;
+    // 未編集なら切替しない（再生リスト再生中に曲が進んだだけで
+    // 単体動画に戻ってしまうのを防ぐ）
+    // 設定画面でURLを指定した場合はbgモードでも再生開始する
+    if (videoInputDirty && inputVal) loadSource(inputVal, { forcePlay: true });
+    videoInputDirty = false;
+    panel.classList.remove("open");
+    panel.classList.remove("previewing");
+    scheduleAutoHide();
+  }
+  document.getElementById("close-settings").addEventListener("click", closePanel);
+  // 長押し中だけシートを隠して全体表示（離すと戻る）
+  (function () {
+    var holdBtn = document.getElementById("preview-hold");
+    function showPreview(e) { e.preventDefault(); panel.classList.add("previewing"); }
+    function hidePreview() { panel.classList.remove("previewing"); }
+    holdBtn.addEventListener("pointerdown", showPreview);
+    holdBtn.addEventListener("pointerup", hidePreview);
+    holdBtn.addEventListener("pointerleave", hidePreview);
+    holdBtn.addEventListener("pointercancel", hidePreview);
+    holdBtn.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  })();
+  panel.addEventListener("click", function (e) { if (e.target === panel) closePanel(); });
+
+  // クリップボードから貼り付け（iOSでは許可プロンプトが出る場合がある）
+  function pasteInto(input, btn) {
+    function flash(mark) {
+      if (!btn) return;
+      btn.textContent = mark;
+      setTimeout(function () { btn.textContent = "📋"; }, 1200);
+    }
+    function fallback() {
+      // 取得できない場合は欄にフォーカスして手動貼り付け（長押し→ペースト）を促す
+      flash("✕");
+      input.focus();
+      try { input.select(); } catch (e) {}
+    }
+    if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
+      fallback();
+      return;
+    }
+    navigator.clipboard.readText().then(function (text) {
+      text = String(text || "").trim();
+      if (!text) { fallback(); return; }
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      flash("✓");
+    }).catch(fallback);
+  }
+  function makePasteButton(input) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "paste-btn";
+    btn.title = "クリップボードから貼り付け";
+    btn.textContent = "📋";
+    btn.addEventListener("click", function () { pasteInto(input, btn); });
+    return btn;
+  }
+  document.getElementById("paste-video").addEventListener("click", function (e) {
+    pasteInto(document.getElementById("set-video"), e.currentTarget);
+  });
+
+  // キーボード対策: iPhoneで入力時に設定シートをキーボードの上へ持ち上げ、
+  // 入力欄が見える状態を保つ。閉じたら元の位置に戻る。PCでは何もしない
+  (function () {
+    var card = document.getElementById("settings-card");
+    var vv = window.visualViewport;
+    function restore() {
+      card.style.top = ""; card.style.bottom = ""; card.style.maxHeight = "";
+    }
+    function editing() {
+      var el = document.activeElement;
+      return panel.classList.contains("open") && el && panel.contains(el) &&
+        (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
+    }
+    function adjust() {
+      if (!editing()) { restore(); return; }
+      // iOSホーム画面アプリでは innerHeight 自体が縮んでキーボード高さを
+      // 計算できないことがあるため、見えている範囲（visualViewport）の
+      // 上端にシートを固定し、その高さ内に収める
+      var top = vv ? vv.offsetTop : 0;
+      var h = vv ? vv.height : window.innerHeight;
+      card.style.top = Math.round(top + 8) + "px";
+      card.style.bottom = "auto";
+      card.style.maxHeight = Math.max(200, Math.round(h - 16)) + "px";
+    }
+    function scrollFieldIntoCard(el) {
+      if (!el) return;
+      var cr = card.getBoundingClientRect();
+      var er = el.getBoundingClientRect();
+      if (er.top < cr.top + 8 || er.bottom > cr.bottom - 8) {
+        card.scrollTop += er.top - cr.top - 60;
+      }
+    }
+    if (vv) {
+      vv.addEventListener("resize", adjust);
+      vv.addEventListener("scroll", adjust);
+    }
+    window.addEventListener("resize", adjust);
+    panel.addEventListener("focusin", function (e) {
+      var el = e.target;
+      [80, 350, 700].forEach(function (ms) {
+        setTimeout(function () { adjust(); scrollFieldIntoCard(el); }, ms);
+      });
+    });
+    panel.addEventListener("focusout", function () { setTimeout(adjust, 120); });
+  })();
+  document.getElementById("reset-settings").addEventListener("click", function () {
+    var wasBgMode = !!settings.bgPlayMode;
+    var prevMig = settings.__migrations || {};
+    settings = migrateSettings({}, defaults);
+    settings.__migrations = prevMig;
+    settings.__migrations.bgPlayDefaultOn = true; // リセット後も移行を再実行しない
+    saveSettings(); syncPanel(); applySettings();
+    if (!!settings.bgPlayMode !== wasBgMode) handleBgModeChange(!!settings.bgPlayMode);
+  });
+
+  function bind(id, key, parse) {
+    document.getElementById(id).addEventListener("input", function (e) {
+      settings[key] = parse(e.target);
+      saveSettings(); applySettings();
+    });
+  }
+  // 大きさは下限・上限なし（数値入力）。空欄・0以下・不正値は現在の値を保持
+  function bindSize(id, key) {
+    document.getElementById(id).addEventListener("input", function (e) {
+      var v = Number(e.target.value);
+      if (e.target.value === "" || !isFinite(v) || v <= 0) return;
+      settings[key] = v;
+      saveSettings(); applySettings();
+    });
+  }
+  bindSize("set-size", "size");
+  bindSize("set-playersize", "playerSize");
+  bindSize("set-dateratio", "dateRatio");
+  bind("set-weight", "weight", function (el) { return el.value; });
+  bind("set-color", "color", function (el) { return el.value; });
+  bind("set-opacity", "opacity", function (el) { return Number(el.value); });
+  bind("set-dim", "dim", function (el) { return Number(el.value); });
+  bind("set-posy", "posY", function (el) { return Number(el.value); });
+  bind("set-date", "showDate", function (el) { return el.checked; });
+  bind("set-seconds", "showSeconds", function (el) { return el.checked; });
+  bind("set-12h", "hour12", function (el) { return el.checked; });
+  bind("set-pad", "padHour", function (el) { return el.checked; });
+  bind("set-shadow", "shadow", function (el) { return el.checked; });
+  bind("set-autohide", "autoHide", function (el) { return el.checked; });
+  // bgモード切替: ONで表示のみ（再生中なら止める）、OFFで通常再生に戻す
+  function handleBgModeChange(on) {
+    applySettings();
+    if (typeof setPlayerTitle === "function" && currentPlayerTitle) setPlayerTitle(currentPlayerTitle);
+    if (on) {
+      enterBgStandby(videoId);
+      if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+      showCard();
+    } else {
+      bgStandby = false;
+      userPaused = false;
+      loadSource(videoId, { forcePlay: true });
+      scheduleCardAutoHide(true);
+    }
+  }
+  document.getElementById("set-bgmode").addEventListener("input", function (e) {
+    settings.bgPlayMode = e.target.checked;
+    saveSettings();
+    handleBgModeChange(settings.bgPlayMode);
+  });
+  bind("set-loop", "loop", function (el) { return el.checked; });
+  bind("set-hq", "hq", function (el) { return el.checked; });
+  document.getElementById("set-captions").addEventListener("input", function (e) {
+    settings.captions = e.target.checked;
+    saveSettings(); applySettings();
+    applyCaptionsSoon();
+  });
+  bind("set-captionmask", "captionMask", function (el) { return el.checked; });
+  document.getElementById("set-player").addEventListener("input", function (e) {
+    settings.showPlayer = e.target.checked;
+    saveSettings(); applySettings();
+    // カード表示はボタン自動非表示とは独立に、専用タイマーで扱う
+    if (settings.showPlayer) scheduleCardAutoHide(true);
+    else if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+  });
+  document.getElementById("set-player-always").addEventListener("input", function (e) {
+    settings.playerAlwaysShow = e.target.checked;
+    saveSettings(); applySettings();
+    if (!settings.playerAlwaysShow) scheduleCardAutoHide(true);
+  });
+  bind("set-playerfrost", "playerFrost", function (el) { return Number(el.value); });
+  bind("set-playerx", "playerX", function (el) { return Number(el.value); });
+  bind("set-playery", "playerY", function (el) { return Number(el.value); });
+  bind("set-blur", "blur", function (el) { return Number(el.value); });
+  bind("set-gap", "gap", function (el) { return Number(el.value); });
+  bind("set-dateweight", "dateWeight", function (el) { return el.value; });
+  bind("set-letterspacing", "letterSpacing", function (el) { return Number(el.value); });
+  bind("set-posx", "posX", function (el) { return Number(el.value); });
+  bind("set-layout", "layoutOrder", function (el) { return el.value; });
+  bind("set-align", "align", function (el) { return el.value; });
+  bind("set-font", "font", function (el) { return el.value; });
+  document.getElementById("set-volume").addEventListener("input", function (e) {
+    settings.volume = Number(e.target.value);
+    saveSettings(); applySettings();
+    applyVolume(); // ミュート中は保存のみ、解除時に maybeUnmute 経由で適用
+  });
+  document.getElementById("set-weather").addEventListener("input", function (e) {
+    settings.showWeather = e.target.checked;
+    saveSettings(); applySettings();
+    if (settings.showWeather) fetchWeather();
+  });
+
+  // プリセット（名前・URL・全設定を保存。＋で追加、✕で削除、上限20・最低1件）
+  function ensurePresets() {
+    if (!Array.isArray(settings.presets) || settings.presets.length === 0) {
+      settings.presets = cloneJson(defaults.presets);
+    }
+    if (settings.presets.length > PRESET_MAX) {
+      settings.presets = settings.presets.slice(0, PRESET_MAX);
+    }
+    for (var i = 0; i < settings.presets.length; i++) {
+      if (!settings.presets[i] || typeof settings.presets[i] !== "object") {
+        settings.presets[i] = { name: "", snapshot: null };
+      }
+      delete settings.presets[i].url;
+      if (!settings.presets[i].id) settings.presets[i].id = makePresetId();
+    }
+  }
+  function renderPresets() {
+    ensurePresets();
+    var list = document.getElementById("preset-list");
+    list.innerHTML = "";
+    settings.presets.forEach(function (pr, idx) {
+      var row = document.createElement("div");
+      row.className = "row preset-row";
+      var nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.className = "preset-name";
+      nameInput.id = "preset-name-" + idx;
+      nameInput.placeholder = "プリセット" + (idx + 1);
+      nameInput.value = pr.name || "";
+      nameInput.addEventListener("input", function (e) {
+        ensurePresets();
+        if (!settings.presets[idx]) return;
+        settings.presets[idx].name = e.target.value.trim();
+        saveSettings();
+      });
+      var saveBtn = document.createElement("button");
+      saveBtn.className = "preset-save";
+      saveBtn.title = "現在の時計設定を上書き保存";
+      saveBtn.textContent = "💾";
+      saveBtn.addEventListener("click", function () {
+        ensurePresets();
+        if (!settings.presets[idx]) return;
+        settings.presets[idx].snapshot = makeSnapshot();
+        settings.presets[idx].name = nameInput.value.trim();
+        saveSettings();
+        saveBtn.textContent = "✓";
+        setTimeout(function () { saveBtn.textContent = "💾"; }, 1200);
+      });
+      var playBtn = document.createElement("button");
+      playBtn.className = "preset-play";
+      playBtn.title = "この時計設定を適用";
+      playBtn.textContent = "▶";
+      playBtn.addEventListener("click", function () {
+        ensurePresets();
+        var cur = settings.presets[idx];
+        if (!cur || !cur.snapshot) return;
+        applySnapshot(cur.snapshot);
+        saveSettings(); syncPanel(); applySettings();
+        playBtn.textContent = "✓";
+        setTimeout(function () { playBtn.textContent = "▶"; }, 1200);
+      });
+      var delBtn = document.createElement("button");
+      delBtn.className = "preset-del";
+      delBtn.title = "このプリセットを削除";
+      delBtn.textContent = "✕";
+      delBtn.addEventListener("click", function () {
+        ensurePresets();
+        if (settings.presets.length <= 1) return;
+        var target = settings.presets[idx];
+        if (target && target.name &&
+            !confirm("このプリセットを削除しますか？")) return;
+        settings.presets.splice(idx, 1);
+        saveSettings();
+        renderPresets();
+      });
+      row.appendChild(nameInput);
+      row.appendChild(saveBtn);
+      row.appendChild(playBtn);
+      row.appendChild(delBtn);
+      list.appendChild(row);
+    });
+    var addBtn = document.getElementById("add-preset");
+    if (addBtn) {
+      addBtn.disabled = settings.presets.length >= PRESET_MAX;
+      addBtn.textContent = settings.presets.length >= PRESET_MAX
+        ? "プリセットは上限（" + PRESET_MAX + "件）です"
+        : "＋ プリセットを追加";
+    }
+  }
+  ensurePresets();
+  renderPresets();
+  document.getElementById("add-preset").addEventListener("click", function () {
+    ensurePresets();
+    if (settings.presets.length >= PRESET_MAX) return;
+    settings.presets.push({ name: "", snapshot: makeSnapshot(), id: makePresetId() });
+    saveSettings();
+    renderPresets();
+    var newName = document.getElementById("preset-name-" + (settings.presets.length - 1));
+    if (newName) {
+      newName.scrollIntoView({ block: "nearest" });
+      newName.focus();
+    }
+  });
+  // 自動非表示はボタンとガラスカードで完全に独立させる。
+  // - ボタン: 「ボタンを自動で隠す」ONのときだけ4秒で消える
+  // - カード: 「再生UIを表示」ONかつ「ガラスカードは常に表示する」OFFの
+  //   ときだけ、カード専用タイマーで4秒後に消える（ボタン設定に依らない）
+  // 画面タップで両方再表示する。
+  var hideTimer = null;
+  var cardHideTimer = null;
+  var draggingClock = false;
+  var draggingCard = false;
+  var suppressClickUntil = 0; // ドラッグ直後のclickで再表示しないため
+  function showButtons() {
+    buttonsEl.style.opacity = "1";
+    buttonsEl.style.pointerEvents = "";
+  }
+  function showCard() {
+    var pui = document.getElementById("player-ui");
+    if (!pui || (!settings.bgPlayMode && settings.showPlayer === false)) return;
+    pui.style.opacity = "1";
+    pui.style.pointerEvents = "";
+  }
+  function scheduleButtonsAutoHide() {
+    showButtons();
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = null;
+    if (settings.autoHide) {
+      hideTimer = setTimeout(function () {
+        buttonsEl.style.opacity = "0";
+        buttonsEl.style.pointerEvents = "none";
+      }, 4000);
+    }
+  }
+  function scheduleCardAutoHide(showFirst) {
+    if (showFirst !== false) showCard();
+    if (cardHideTimer) clearTimeout(cardHideTimer);
+    cardHideTimer = null;
+    if (settings.bgPlayMode || settings.showPlayer === false || settings.playerAlwaysShow) return;
+    cardHideTimer = setTimeout(function () {
+      cardHideTimer = null;
+      if (draggingCard) { scheduleCardAutoHide(false); return; }
+      var p = document.getElementById("player-ui");
+      if (p) { p.style.opacity = "0"; p.style.pointerEvents = "none"; }
+    }, 4000);
+  }
+  function scheduleAutoHide() {
+    scheduleButtonsAutoHide();
+    scheduleCardAutoHide(true);
+  }
+  document.addEventListener("touchstart", scheduleAutoHide, { passive: true });
+  document.addEventListener("click", function () {
+    if (Date.now() < suppressClickUntil) return; // ドラッグ直後は再表示しない
+    scheduleAutoHide();
+  });
+
+
+  // リサイズ表示バッジ
+  var resizeBadgeEl = document.getElementById("resize-badge");
+  function showResizeBadge(text) {
+    if (!resizeBadgeEl) return;
+    resizeBadgeEl.textContent = text;
+    resizeBadgeEl.style.display = "block";
+  }
+  function hideResizeBadge() {
+    if (resizeBadgeEl) resizeBadgeEl.style.display = "none";
+  }
+  // iOS Safariのページズーム用ジェスチャがピンチを横取りしないようにする
+  ["gesturestart", "gesturechange", "gestureend"].forEach(function (type) {
+    document.addEventListener(type, function (e) { e.preventDefault(); }, { passive: false });
+  });
+  document.addEventListener("contextmenu", function (e) {
+    if (e.target.closest && e.target.closest("#time, #date, #weather, #player-ui")) e.preventDefault();
+  });
+  // 2本指ピンチ（Touch Events版）: 1本目が時計／カードに触れていれば、
+  // 2本目が要素の外でもピンチとして扱う（iPhoneで文字の外に指が外れても効く）。
+  var touchPinchTarget = null, touchPinchStartDist = 0, touchPinchStartSize = 100;
+  function touchDist(e) {
+    var a = e.touches[0], b = e.touches[1];
+    return Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY));
+  }
+  document.addEventListener("touchstart", function (e) {
+    if (e.touches.length !== 2 || touchPinchTarget) return;
+    var target = e.touches[0].target;
+    var kind = null;
+    if (target.closest && target.closest("#player-ui")) kind = "card";
+    else if (target.closest && target.closest("#time, #date, #weather")) kind = "clock";
+    if (!kind) return;
+    touchPinchTarget = kind;
+    touchPinchStartDist = touchDist(e);
+    touchPinchStartSize = kind === "card" ? (settings.playerSize || 100) : (settings.size || 100);
+    e.preventDefault();
+  }, { passive: false });
+  document.addEventListener("touchmove", function (e) {
+    if (!touchPinchTarget || e.touches.length < 2) return;
+    e.preventDefault();
+    var v = touchPinchStartSize * touchDist(e) / touchPinchStartDist;
+    if (!isFinite(v) || v <= 0) return;
+    var vr = Math.round(v * 1000) / 1000;
+    if (vr > 0) v = vr;
+    if (touchPinchTarget === "card") {
+      settings.playerSize = v;
+      applyCardPosition();
+      document.getElementById("set-playersize").value = v;
+      document.getElementById("val-playersize").textContent = v + "%";
+      showResizeBadge("カードサイズ " + v + "%");
+    } else {
+      settings.size = v;
+      applySettings();
+      document.getElementById("set-size").value = v;
+      document.getElementById("val-size").textContent = v + "%";
+      showResizeBadge("時計サイズ " + v + "%");
+    }
+  }, { passive: false });
+  function endTouchPinch(e) {
+    if (!touchPinchTarget || e.touches.length >= 2) return;
+    touchPinchTarget = null;
+    hideResizeBadge();
+    suppressClickUntil = Date.now() + 350;
+    saveSettings();
+    scheduleCardAutoHide(false);
+  }
+  document.addEventListener("touchend", endTouchPinch, { passive: false });
+  document.addEventListener("touchcancel", endTouchPinch, { passive: false });
+
+  // 時計を直接ドラッグして移動（タッチ・マウス両対応）。
+  // 位置は posX(vw)/posY(vh) に保存し、設定スライダーと連動する。
+  // 6px未満の動きはタップとして扱い、再表示等の通常動作を妨げない。
+  function clampNum(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function round1(v) { return Math.round(v * 10) / 10; }
+  // 時計: 1本指ドラッグで移動、2本指ピンチで文字サイズ変更（下限・上限なし）。
+  // マウスホイールでもサイズ変更可。サイズは settings.size に保存し設定画面と連動。
+  (function () {
+    var pointers = {}; // pointerId -> {x, y}
+    var startX = 0, startY = 0, startPosX = 0, startPosY = 0;
+    var dragId = null, moved = false, pinching = false;
+    var pinchStartDist = 0, pinchStartSize = 100;
+    var longTimer = null, resizeMode = false, resizeStartY = 0, resizeStartSize = 100;
+    function pointerList() {
+      return Object.keys(pointers).map(function (k) { return pointers[k]; });
+    }
+    function syncSizeUi() {
+      document.getElementById("set-size").value = settings.size;
+      document.getElementById("val-size").textContent = settings.size + "%";
+    }
+    [timeEl, dateEl, weatherEl].forEach(function (handle) {
+      handle.addEventListener("pointerdown", function (e) {
+        if (e.button !== undefined && e.button > 0) return;
+        pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+        try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+        var list = pointerList();
+        if (list.length === 2) {
+          pinching = true; moved = true; draggingClock = true;
+          clockBox.classList.add("dragging");
+          pinchStartDist = Math.max(1, Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y));
+          pinchStartSize = settings.size || 100;
+        } else if (list.length === 1) {
+          dragId = e.pointerId;
+          startX = e.clientX; startY = e.clientY;
+          startPosX = settings.posX || 0; startPosY = settings.posY || 0;
+          moved = false;
+          // 長押し（550ms）でリサイズモード: そのまま上下ドラッグで大きさ変更
+          var myId = e.pointerId;
+          if (longTimer) clearTimeout(longTimer);
+          longTimer = setTimeout(function () {
+            if (dragId !== myId || moved || !pointers[myId]) return;
+            resizeMode = true; moved = true; draggingClock = true;
+            resizeStartY = pointers[myId].y;
+            resizeStartSize = settings.size || 100;
+            clockBox.classList.add("dragging");
+            clockBox.classList.add("resize-mode");
+            showResizeBadge("時計サイズ " + resizeStartSize + "%（上下ドラッグ）");
+            if (navigator.vibrate) { try { navigator.vibrate(15); } catch (err) {} }
+          }, 550);
+        }
+      });
+      handle.addEventListener("pointermove", function (e) {
+        if (!pointers[e.pointerId]) return;
+        pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+        if (touchPinchTarget) return; // Touch Events側のピンチに任せる
+        if (resizeMode && e.pointerId === dragId) {
+          var rv = resizeStartSize * Math.exp(-(e.clientY - resizeStartY) * 0.005);
+          if (isFinite(rv) && rv > 0) {
+            var rvr = Math.round(rv * 1000) / 1000;
+            settings.size = rvr > 0 ? rvr : rv;
+            applySettings(); syncSizeUi();
+            showResizeBadge("時計サイズ " + settings.size + "%（上下ドラッグ）");
+          }
+          e.preventDefault();
+          return;
+        }
+        var list = pointerList();
+        if (pinching && list.length >= 2) {
+          var dist = Math.max(1, Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y));
+          var v = pinchStartSize * dist / pinchStartDist;
+          if (isFinite(v) && v > 0) {
+            var vr2 = Math.round(v * 1000) / 1000;
+            settings.size = vr2 > 0 ? vr2 : v;
+            applySettings(); syncSizeUi();
+          }
+          e.preventDefault();
+          return;
+        }
+        if (dragId === null || e.pointerId !== dragId) return;
+        var dx = e.clientX - startX, dy = e.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 6) return;
+        if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+        moved = true;
+        draggingClock = true;
+        clockBox.classList.add("dragging");
+        settings.posX = clampNum(round1(startPosX + dx / window.innerWidth * 100), -35, 35);
+        settings.posY = clampNum(round1(startPosY + dy / window.innerHeight * 100), -35, 35);
+        clockBox.style.transform =
+          "translate(" + settings.posX + "vw, " + settings.posY + "vh)";
+        document.getElementById("set-posx").value = Math.round(settings.posX);
+        document.getElementById("set-posy").value = Math.round(settings.posY);
+        document.getElementById("val-posx").textContent = Math.round(settings.posX);
+        document.getElementById("val-posy").textContent = Math.round(settings.posY);
+        e.preventDefault();
+      });
+      function endClockPointer(e) {
+        if (!pointers[e.pointerId]) return;
+        if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+        if (resizeMode && e.pointerId === dragId) {
+          resizeMode = false;
+          clockBox.classList.remove("resize-mode");
+          hideResizeBadge();
+        }
+        delete pointers[e.pointerId];
+        if (pointerList().length < 2) pinching = false;
+        if (e.pointerId === dragId) dragId = null;
+        if (pointerList().length === 0) {
+          clockBox.classList.remove("dragging");
+          if (moved) {
+            draggingClock = false;
+            suppressClickUntil = Date.now() + 350;
+            saveSettings();
+          }
+          moved = false;
+        }
+      }
+      handle.addEventListener("pointerup", endClockPointer);
+      handle.addEventListener("pointercancel", endClockPointer);
+      handle.addEventListener("wheel", function (e) {
+        e.preventDefault();
+        var v = (settings.size || 100) * Math.exp(-e.deltaY * 0.0015);
+        if (isFinite(v) && v > 0) {
+          var vr3 = Math.round(v * 1000) / 1000;
+          settings.size = vr3 > 0 ? vr3 : v;
+          applySettings(); syncSizeUi(); saveSettings();
+        }
+      }, { passive: false });
+    });
+  })();
+
+  // 時計（1秒更新）
+  var WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function tick() {
+    var now = new Date();
+    var h = now.getHours();
+    if (settings.hour12) { h = h % 12; if (h === 0) h = 12; }
+    var hourText = settings.padHour ? pad(h) : String(h);
+    var text = hourText + ":" + pad(now.getMinutes());
+    if (settings.showSeconds) {
+      timeEl.innerHTML = text + '<span style="font-size:0.38em;opacity:0.85">:' +
+        pad(now.getSeconds()) + '</span>';
+    } else {
+      timeEl.textContent = text;
+    }
+    dateEl.textContent = (now.getMonth() + 1) + "月" + now.getDate() + "日（" +
+      WEEKDAYS[now.getDay()] + "）";
+  }
+  // 背景画像アップロード
+  var BG_KEY = "youtube-clock-bg-image";
+  function showBgImage(dataUrl) {
+    var el = document.getElementById("bg-image");
+    if (dataUrl) {
+      el.style.backgroundImage = "url(" + dataUrl + ")";
+      el.style.display = "block";
+      document.getElementById("player-wrap").style.display = "none";
+    } else {
+      el.style.display = "none";
+      document.getElementById("player-wrap").style.display = "";
+    }
+  }
+  try { showBgImage(localStorage.getItem(BG_KEY)); } catch (e) {}
+  document.getElementById("set-bgimage").addEventListener("change", function (e) {
+    var file = e.target.files && e.target.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        var canvas = document.createElement("canvas");
+        var scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        var dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+        try { localStorage.setItem(BG_KEY, dataUrl); } catch (err) {
+          alert("画像が大きすぎて保存できませんでした");
+        }
+        showBgImage(dataUrl);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+  document.getElementById("clear-bgimage").addEventListener("click", function () {
+    try { localStorage.removeItem(BG_KEY); } catch (e) {}
+    showBgImage(null);
+  });
+  // 動画・プリセット再生時は背景画像を解除
+  var _loadSource = loadSource;
+  loadSource = function (input, opts) {
+    if (!isBgMode()) { // bgモードでは指定した背景を維持する
+      try { localStorage.removeItem(BG_KEY); } catch (e) {}
+      showBgImage(null);
+    }
+    return _loadSource(input, opts);
+  };
+
+  // スライダーに － ＋ ボタンを付ける
+  var ranges = document.querySelectorAll('#settings-card input[type=range]');
+  for (var ri = 0; ri < ranges.length; ri++) {
+    (function (range) {
+      function step(dir) {
+        var st = Number(range.step) || 1;
+        var v = Number(range.value) + dir * st;
+        v = Math.max(Number(range.min), Math.min(Number(range.max), v));
+        range.value = v;
+        range.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      var minus = document.createElement("button");
+      minus.type = "button";
+      minus.className = "step-btn"; minus.textContent = "−";
+      minus.addEventListener("click", function () { step(-1); });
+      var plus = document.createElement("button");
+      plus.type = "button";
+      plus.className = "step-btn"; plus.textContent = "＋";
+      plus.addEventListener("click", function () { step(1); });
+      range.parentNode.insertBefore(minus, range);
+      range.parentNode.insertBefore(plus, range.nextSibling);
+    })(ranges[ri]);
+  }
+
+  // 数値入力（大きさ等、下限・上限なし）にも － ＋ ボタンを付ける
+  var numInputs = document.querySelectorAll('#settings-card input[type=number].num-input');
+  for (var ni = 0; ni < numInputs.length; ni++) {
+    (function (input) {
+      function step(dir) {
+        var st = Number(input.step) || 1;
+        var cur = Number(input.value) || 0;
+        var v = cur + dir * st;
+        // 下限で止まらないよう、0以下になる場合は現在の半分まで小さくする
+        if (!(v > 0)) v = cur > 0 ? cur / 2 : st;
+        v = Math.round(v * 1000) / 1000;
+        if (!(v > 0)) v = cur / 2;
+        input.value = v;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      var minus = document.createElement("button");
+      minus.type = "button";
+      minus.className = "step-btn"; minus.textContent = "−";
+      minus.setAttribute("aria-label", "小さくする");
+      minus.addEventListener("click", function () { step(-1); });
+      var plus = document.createElement("button");
+      plus.type = "button";
+      plus.className = "step-btn"; plus.textContent = "＋";
+      plus.setAttribute("aria-label", "大きくする");
+      plus.addEventListener("click", function () { step(1); });
+      input.parentNode.insertBefore(minus, input);
+      input.parentNode.insertBefore(plus, input.nextSibling);
+    })(numInputs[ni]);
+  }
+
+  // 中野区の天気（Open-Meteo、キー不要）。失敗時は非表示のまま壊れない
+  function weatherIcon(code) {
+    if (code === 0) return "☀️";
+    if (code === 1) return "🌤️";
+    if (code === 2) return "⛅";
+    if (code === 3) return "☁️";
+    if (code === 45 || code === 48) return "🌫️";
+    if (code >= 51 && code <= 57) return "🌦️";
+    if (code >= 61 && code <= 67) return "🌧️";
+    if (code >= 71 && code <= 77) return "❄️";
+    if (code >= 80 && code <= 82) return "🌦️";
+    if (code === 85 || code === 86) return "🌨️";
+    if (code === 95) return "🌩️";
+    if (code === 96 || code === 99) return "⛈️";
+    return "🌡️";
+  }
+  function fetchWeather() {
+    if (!settings.showWeather || typeof fetch !== "function") return;
+    var url = "https://api.open-meteo.com/v1/forecast?latitude=35.706&longitude=139.665" +
+      "&current=weather_code&daily=temperature_2m_max&timezone=Asia%2FTokyo";
+    fetch(url).then(function (r) {
+      if (!r.ok) throw new Error("weather " + r.status);
+      return r.json();
+    }).then(function (data) {
+      var code = data && data.current ? data.current.weather_code : null;
+      var days = data && data.daily ? data.daily.time : null;
+      var maxes = data && data.daily ? data.daily.temperature_2m_max : null;
+      if (code === null || code === undefined || !days || !maxes) throw new Error("weather shape");
+      var today = String(data.current.time || "").slice(0, 10);
+      var idx = days.indexOf(today);
+      if (idx < 0) idx = 0;
+      weatherText = weatherIcon(code) + " 最高" + Math.round(maxes[idx]) + "°";
+      applySettings();
+    }).catch(function () {
+      weatherText = "";
+      applySettings();
+    });
+  }
+  fetchWeather();
+  setInterval(fetchWeather, 30 * 60 * 1000);
+
+  // 停止の見張りは playbackWatch の自己スケジューリング（1秒間隔）
+  schedulePlaybackWatch(0);
+
+  /*SYNC-START*/
+  // 遠隔同期の判定（純関数）。戻り値: "apply" | "record" | "defer" | "skip"
+  // sync: {url, updatedAt} / appliedAtMs: 適用済みupdatedAtのms（無ければ0）
+  // curVid/curList: 現在再生中の動画ID/再生リストID
+  function evaluateSync(sync, appliedAtMs, curVid, curList, hasQueryV, healthy) {
+    if (hasQueryV) return "skip"; // ?v= 指定が最優先
+    if (!sync || typeof sync !== "object") return "skip";
+    var url = String(sync.url || "").trim();
+    if (!url) return "skip";
+    var vid = extractVideoId(url);
+    var listId = extractPlaylistId(url);
+    if (!vid && !listId) return "skip"; // 形式不正
+    var updatedMs = Date.parse(String(sync.updatedAt || ""));
+    if (!isFinite(updatedMs) || updatedMs <= 0) return "skip";
+    if (updatedMs <= (appliedAtMs || 0)) return "skip"; // 適用済み以前は上書きしない（手動維持）
+    if (!vid) return "record"; // 再生リストのみ: 対応廃止のため記録だけして理由を表示
+    var same = (vid === curVid && !curList);
+    // 同じ動画の再送でも、停止中（healthyでない）なら強制的に
+    // 再読み込み再生する。正常に再生が進んでいる時だけ記録のみ。
+    if (same && healthy) return "record";
+    return "apply";
+  }
+  /*SYNC-END*/
+  // 遠隔同期（GitHub方式）: 同じ場所の sync.json を起動時＋5秒ごとに確認し、
+  // 新しい updatedAt の url へ切り替える。読めない/不正なら何もしない
+  var SYNC_APPLIED_KEY = "youtube-clock-sync-applied-at";
+  var syncHasQueryV = !!extractVideoId(new URLSearchParams(location.search).get("v"));
+  // 起動後最初の同期確認で見つかった分は「もともと送られていた動画」
+  // なのでbgモードでは表示のみ。それ以降（開いている間に送られてきた分）
+  // は再生開始する。取得失敗時は未確認のまま次回に持ち越す。
+  var syncInitialCheckDone = false;
+  function syncAppliedAtMs() {
+    try {
+      var ms = Date.parse(localStorage.getItem(SYNC_APPLIED_KEY) || "");
+      return isFinite(ms) ? ms : 0;
+    } catch (e) { return 0; }
+  }
+  function syncCheck() {
+    if (syncHasQueryV) return;
+    if (typeof fetch !== "function") return;
+    fetch("sync.json?t=" + Date.now(), { cache: "no-store" })
+      .then(function (res) { return res && res.ok ? res.json() : null; })
+      .then(function (sync) {
+        if (!sync) return;
+        var isInitialSync = !syncInitialCheckDone;
+        var syncState = -1;
+        try {
+          if (player && typeof player.getPlayerState === "function") {
+            syncState = player.getPlayerState();
+          }
+        } catch (e) {}
+        // 実際に再生位置が最近進んでいれば正常。広告再生中も位置は進む。
+        var syncHealthy = !!((syncState === 1 || syncState === 3) &&
+          lastProgressObservedAt &&
+          Date.now() - lastProgressObservedAt < 15000);
+        var decision = evaluateSync(sync, syncAppliedAtMs(), videoId,
+          expectedPlaylistId, syncHasQueryV, syncHealthy);
+        if (decision === "skip" || decision === "defer") {
+          syncInitialCheckDone = true;
+          return;
+        }
+        if (!window.__playerReady) {
+          // プレイヤー準備前は適用を保留して短い間隔で再確認
+          // （初回確認の扱いは保留したまま持ち越す）
+          setTimeout(syncCheck, 2000);
+          return;
+        }
+        if (decision === "record") {
+          syncInitialCheckDone = true;
+          try { localStorage.setItem(SYNC_APPLIED_KEY, String(sync.updatedAt)); } catch (e) {}
+          if (!extractVideoId(String(sync.url || ""))) {
+            showPlayerStatus("再生リストには対応していません。動画のURLを送ってください");
+          }
+          return;
+        }
+        // 初回確認分は表示のみ（forcePlayなし）、開いている間に
+        // 送られてきた分は再生開始する。同じURLの再送で止まって
+        // いる場合もapplyになるため、ここで再生再開される。
+        if (loadSource(String(sync.url).trim(),
+            { sync: true, forcePlay: !isInitialSync })) {
+          syncInitialCheckDone = true;
+          try { localStorage.setItem(SYNC_APPLIED_KEY, String(sync.updatedAt)); } catch (e) {}
+          var inp = document.getElementById("set-video");
+          if (inp) inp.value = String(sync.url).trim();
+        }
+      })
+      .catch(function () { /* sync.json が無い/読めない場合は既存動作維持 */ });
+  }
+  syncCheck();
+  setInterval(syncCheck, 5000);
+
+  // 設定コードのコピー／復元
+  document.getElementById("copy-settings-code").addEventListener("click", function (e) {
+    var btn = e.currentTarget;
+    var currentVideo = videoId;
+    try { currentVideo = localStorage.getItem(STORAGE_KEY) || videoId; } catch (err) {}
+    var code = encodeSettingsCode({ app: "youtube-clock", v: SETTINGS_VERSION, settings: settings, video: currentVideo });
+    document.getElementById("settings-code").value = code;
+    function done() {
+      btn.textContent = "✓ コピーしました";
+      setTimeout(function () { btn.textContent = "設定コードをコピー"; }, 1500);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).then(done).catch(function () {
+        var ta = document.getElementById("settings-code");
+        ta.select();
+        try { document.execCommand("copy"); } catch (err) {}
+        done();
+      });
+    } else {
+      var ta2 = document.getElementById("settings-code");
+      ta2.select();
+      try { document.execCommand("copy"); } catch (err) {}
+      done();
+    }
+  });
+  document.getElementById("import-settings-code").addEventListener("click", function () {
+    var raw = document.getElementById("settings-code").value;
+    var payload;
+    try {
+      payload = decodeSettingsCode(raw);
+    } catch (e) {
+      alert("設定コードを読み取れませんでした"); return;
+    }
+    if (!payload || payload.app !== "youtube-clock" || !payload.settings || typeof payload.settings !== "object") {
+      alert("設定コードの形式が違います"); return;
+    }
+    var wasBgMode2 = !!settings.bgPlayMode;
+    var prevMig2 = settings.__migrations || {};
+    settings = migrateSettings(payload.settings, defaults);
+    settings.__migrations = prevMig2;
+    settings.__migrations.bgPlayDefaultOn = true; // 読み込んだOFFを次回起動で上書きしない
+    saveSettings(); syncPanel(); applySettings();
+    if (!!settings.bgPlayMode !== wasBgMode2) handleBgModeChange(!!settings.bgPlayMode);
+    if (payload.video) {
+      var v = String(payload.video);
+      if (v.indexOf("list:") === 0) {
+        var codeListId = v.slice(5);
+        var codeIds = queueIds(codeListId);
+        v = (codeIds && codeIds.length) ? codeIds[queueSavedIndex(codeListId)] : "";
+      }
+      if (v) {
+        document.getElementById("set-video").value = v;
+        loadSource(v);
+      }
+    }
+    alert("設定を読み込みました");
+  });
+
+  /*PLAYER-UI-START*/
+  // 再生UI（左下ガラスカード）: タイトル/サムネイル/疑似ビジュアライザー/
+  // 再生・一時停止・前へ・次へ・リロード・ミュート。
+  // サムネイルから色を抽出してカードのグラデーションに反映する。
+  // カードは広告中も隠さない。タイトル等は送られた動画のものだけ表示する。
+  var playerUiEl = document.getElementById("player-ui");
+  var playerThumbEl = document.getElementById("player-thumb");
+  var playerTitleEl = document.getElementById("player-title");
+  var playerAuthorEl = document.getElementById("player-author");
+  var playerLiveEl = document.getElementById("player-live");
+  var playerFillEl = document.getElementById("player-progress-fill");
+  var playerCurEl = document.getElementById("player-time-cur");
+  var playerDurEl = document.getElementById("player-time-dur");
+  var pcPrevBtn = document.getElementById("pc-prev");
+  var pcNextBtn = document.getElementById("pc-next");
+  var uiVideoId = null;   // カードに表示中の動画ID
+  var uiIsLive = false;
+  var currentPlayerTitle = "";
+  // タイトルは1行表示。枠に収まらない分だけ横スクロール（往復）する
+  function setPlayerTitle(title) {
+    currentPlayerTitle = title || "";
+    var span = playerTitleEl.querySelector(".title-scroll");
+    if (!span) {
+      span = document.createElement("span");
+      span.className = "title-scroll";
+      playerTitleEl.textContent = "";
+      playerTitleEl.appendChild(span);
+    }
+    span.textContent = currentPlayerTitle;
+    playerTitleEl.classList.remove("marquee");
+    requestAnimationFrame(function () {
+      var overflow = span.scrollWidth - playerTitleEl.clientWidth;
+      if (overflow > 4) {
+        playerTitleEl.style.setProperty("--marquee-distance", overflow + "px");
+        playerTitleEl.style.setProperty("--marquee-duration",
+          Math.max(6, overflow / 28) + "s");
+        playerTitleEl.classList.add("marquee");
+      }
+    });
+  }
+  window.addEventListener("resize", function () {
+    if (currentPlayerTitle) setPlayerTitle(currentPlayerTitle);
+  });
+
+  // 疑似ビジュアライザーのバー生成（高さ・速さをばらつかせる）
+  (function () {
+    var viz = document.getElementById("player-visualizer");
+    if (!viz) return;
+    for (var i = 0; i < 28; i++) {
+      var bar = document.createElement("span");
+      var h = 35 + Math.round(Math.abs(Math.sin(i * 1.7)) * 60);
+      bar.style.setProperty("--bar-h", h + "%");
+      bar.style.animationDuration = (0.55 + (i % 7) * 0.11) + "s";
+      bar.style.animationDelay = (-(i % 9) * 0.13) + "s";
+      viz.appendChild(bar);
+    }
+  })();
+
+  function fmtPlayerTime(sec) {
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    sec = Math.floor(sec);
+    var h = Math.floor(sec / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    var s = sec % 60;
+    return (h > 0 ? h + ":" + pad(m) : m) + ":" + pad(s);
+  }
+  function rgbVar(c) {
+    return Math.round(c[0]) + ", " + Math.round(c[1]) + ", " + Math.round(c[2]);
+  }
+  // サムネイルから代表色2つを抽出（鮮やかな色を優先）。CORS等で取れなければ
+  // フォールバック色のままにする
+  function extractThumbColors(id) {
+    if (!id || typeof Image !== "function") return;
+    var img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = function () {
+      try {
+        var canvas = document.createElement("canvas");
+        canvas.width = 48; canvas.height = 27;
+        var ctx = canvas.getContext("2d");
+        // hqdefault の黒帯を避けて中央を切り取る
+        var sh = img.height * 0.75;
+        ctx.drawImage(img, 0, (img.height - sh) / 2, img.width, sh, 0, 0, 48, 27);
+        var data = ctx.getImageData(0, 0, 48, 27).data;
+        var sum = [0, 0, 0], n = 0;
+        var vivid = [0, 0, 0], vividW = 0;
+        for (var i = 0; i < data.length; i += 16) {
+          var r = data[i], g = data[i + 1], b = data[i + 2];
+          var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+          var sat = mx === 0 ? 0 : (mx - mn) / mx;
+          var lum = (r + g + b) / 3;
+          if (lum < 18 || lum > 242) continue; // 黒帯・白飛びを除外
+          sum[0] += r; sum[1] += g; sum[2] += b; n++;
+          var w = sat * sat * (mx / 255);
+          if (w > 0.02) {
+            vivid[0] += r * w; vivid[1] += g * w; vivid[2] += b * w; vividW += w;
+          }
+        }
+        if (!n) return;
+        var avg = [sum[0] / n, sum[1] / n, sum[2] / n];
+        var acc = vividW > 0
+          ? [vivid[0] / vividW, vivid[1] / vividW, vivid[2] / vividW]
+          : avg;
+        // 暗すぎる色は少し持ち上げてガラスの発色を保つ
+        function lift(c) {
+          var l = (c[0] + c[1] + c[2]) / 3;
+          var f = l < 90 ? 90 / Math.max(1, l) : 1;
+          return [Math.min(255, c[0] * f), Math.min(255, c[1] * f), Math.min(255, c[2] * f)];
+        }
+        if (uiVideoId !== id) return; // 切替済みなら古い結果を捨てる
+        playerUiEl.style.setProperty("--player-accent", rgbVar(lift(acc)));
+        playerUiEl.style.setProperty("--player-accent2", rgbVar(lift(avg)));
+        document.body.style.setProperty("--np-accent", rgbVar(lift(acc)));
+        document.body.style.setProperty("--np-accent2", rgbVar(lift(avg)));
+      } catch (e) { /* CORS不可などはフォールバック色のまま */ }
+    };
+    img.onerror = function () { /* フォールバック色のまま */ };
+    img.src = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+  }
+  function setPlayerCardVideo(id, title, author, isLive) {
+    uiVideoId = id;
+    uiIsLive = !!isLive;
+    if (id) {
+      playerThumbEl.onerror = function () {
+        playerThumbEl.onerror = null;
+        playerThumbEl.src = "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
+      };
+      playerThumbEl.src = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+      extractThumbColors(id);
+    }
+    if (title) setPlayerTitle(title);
+    playerAuthorEl.textContent = author || "";
+    playerLiveEl.style.display = isLive ? "block" : "none";
+  }
+  // bgモード表示のみのときのカード更新。プレイヤーを再生しないため
+  // タイトル・チャンネルは oEmbed で取得する（失敗時はサムネのみ）
+  function updateStandbyCard(id) {
+    if (!id || !playerUiEl) return;
+    setPlayerCardVideo(id, "", "", false);
+    setPlayerTitle("読み込み中…");
+    playerAuthorEl.textContent = "";
+    if (typeof fetch !== "function") return;
+    fetch("https://www.youtube.com/oembed?url=" +
+      encodeURIComponent("https://www.youtube.com/watch?v=" + id) + "&format=json")
+      .then(function (r) { return r && r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data || uiVideoId !== id) return;
+        if (data.title) setPlayerTitle(data.title);
+        playerAuthorEl.textContent = data.author_name || "";
+      })
+      .catch(function () {
+        if (uiVideoId === id) setPlayerTitle(id);
+      });
+  }
+  // 初期表示
+  if (videoId) {
+    if (isBgMode()) { bgStandby = true; userPaused = true; updateStandbyCard(videoId); }
+    else setPlayerCardVideo(videoId, "", "", false);
+  }
+
+  function updatePlayerUi() {
+    if (!playerUiEl || (!settings.bgPlayMode && settings.showPlayer === false)) return;
+    var state = -1, cur = 0, dur = 0;
+    if (player && typeof player.getPlayerState === "function") {
+      try { state = player.getPlayerState(); } catch (e) {}
+    }
+    playerUiEl.classList.toggle("playing", state === 1);
+    playerUiEl.classList.toggle("muted", !!muted);
+    var hasPlaylist = !!expectedPlaylistId;
+    pcPrevBtn.disabled = !hasPlaylist;
+    pcNextBtn.disabled = !hasPlaylist;
+    if (player && typeof player.getCurrentTime === "function") {
+      try { cur = player.getCurrentTime() || 0; } catch (e) {}
+      try { dur = player.getDuration() || 0; } catch (e) {}
+    }
+    if (uiIsLive) {
+      playerFillEl.style.width = "100%";
+      playerCurEl.textContent = "LIVE";
+      playerDurEl.textContent = "";
+    } else if (dur > 0) {
+      playerFillEl.style.width = Math.min(100, Math.max(0, cur / dur * 100)) + "%";
+      playerCurEl.textContent = fmtPlayerTime(cur);
+      playerDurEl.textContent = fmtPlayerTime(dur);
+    } else {
+      playerFillEl.style.width = "0%";
+      playerCurEl.textContent = fmtPlayerTime(cur);
+      playerDurEl.textContent = "0:00";
+    }
+    if (bgStandby) {
+      playerUiEl.classList.remove("playing");
+      pcPrevBtn.disabled = true;
+      pcNextBtn.disabled = true;
+      playerFillEl.style.width = "0%";
+      playerCurEl.textContent = "0:00";
+      playerDurEl.textContent = "0:00";
+      return;
+    }
+    // タイトル・サムネイルは送られた動画のものだけ表示する
+    // （広告のタイトルに差し替わらないようにする。映像自体は隠さない）
+    if (expectedContentId && expectedContentId !== uiVideoId) {
+      setPlayerCardVideo(expectedContentId, "", "", false);
+    }
+    if (player && typeof player.getVideoData === "function") {
+      try {
+        var data = player.getVideoData() || {};
+        var id = data.video_id || "";
+        if (id && id === expectedContentId &&
+            (id !== uiVideoId || (data.title && data.title !== currentPlayerTitle))) {
+          setPlayerCardVideo(id, data.title || "", data.author || "", !!data.isLive);
+        } else if (id && id === expectedContentId && !!data.isLive !== uiIsLive) {
+          uiIsLive = !!data.isLive;
+          playerLiveEl.style.display = uiIsLive ? "block" : "none";
+        }
+      } catch (e) {}
+    }
+  }
+  setInterval(updatePlayerUi, 500);
+
+  document.getElementById("pc-playpause").addEventListener("click", function () {
+    if (bgStandby) { startBgPlayback(); setTimeout(updatePlayerUi, 120); return; }
+    if (!player || typeof player.playVideo !== "function") return;
+    try {
+      var state = (typeof player.getPlayerState === "function") ? player.getPlayerState() : -1;
+      if (state === 1) {
+        userPaused = true; // 自分で止めた分は自動再読み込みしない
+        if (typeof player.pauseVideo === "function") player.pauseVideo();
+      } else if (state === 0 || state === 5 || state === -1) {
+        userPaused = false;
+        playbackEnded = false;
+        reloadCurrentSource();
+      } else {
+        userPaused = false;
+        playbackEnded = false;
+        player.playVideo();
+        freezeStage = 0;
+        lastProgressAt = Date.now();
+        maybeUnmute();
+        schedulePlaybackWatch(0);
+      }
+    } catch (e) {}
+    setTimeout(updatePlayerUi, 120);
+  });
+  pcPrevBtn.addEventListener("click", function () {
+    if (isQueueMode()) {
+      playlistErrorStreak = 0;
+      queueAdvance(-1);
+      freezeStage = 0;
+      schedulePlaybackWatch(0);
+      return;
+    }
+    if (!expectedPlaylistId || !player || typeof player.previousVideo !== "function") return;
+    try { player.previousVideo(); } catch (e) {}
+    freezeStage = 0;
+    schedulePlaybackWatch(0);
+  });
+  pcNextBtn.addEventListener("click", function () {
+    if (isQueueMode()) {
+      playlistErrorStreak = 0;
+      queueAdvance(1);
+      freezeStage = 0;
+      schedulePlaybackWatch(0);
+      return;
+    }
+    if (!expectedPlaylistId || !player) return;
+    var ids = null, idx = -1, curVid = "";
+    try { ids = player.getPlaylist(); } catch (e) {}
+    try { idx = player.getPlaylistIndex(); } catch (e) {}
+    try { curVid = (player.getVideoData() || {}).video_id || ""; } catch (e) {}
+    advancePlaylist(expectedPlaylistId, idx, ids, curVid);
+    freezeStage = 0;
+    schedulePlaybackWatch(0);
+  });
+  document.getElementById("pc-reload").addEventListener("click", function () {
+    reloadCurrentSource();
+  });
+  document.getElementById("pc-mute").addEventListener("click", function () {
+    muteBtn.click(); // 既存のミュート処理を共用
+    setTimeout(updatePlayerUi, 60);
+  });
+  // プログレスバーをタップしてシーク（ライブは対象外）
+  document.getElementById("player-progress").addEventListener("click", function (e) {
+    if (bgStandby || uiIsLive || !player || typeof player.seekTo !== "function") return;
+    var dur = 0;
+    try { dur = player.getDuration() || 0; } catch (err) {}
+    if (!(dur > 0)) return;
+    var rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width) return;
+    var ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    try {
+      player.seekTo(dur * ratio, true);
+      if (typeof player.playVideo === "function") player.playVideo();
+    } catch (err) {}
+    userPaused = false;
+    playbackEnded = false;
+    freezeStage = 0;
+    lastProgressAt = Date.now();
+    maybeUnmute();
+    setTimeout(updatePlayerUi, 120);
+  });
+  // ガラスカード: 1本指ドラッグで移動、2本指ピンチ／右上ハンドルの
+  // ドラッグ／マウスホイールで大きさ変更（下限・上限なし）。
+  // ボタンと再生バーの上では開始せず、通常操作を優先する。
+  // 位置は playerX/playerY、大きさは playerSize(%) に保存し設定画面と連動。
+  (function () {
+    var pointers = {};
+    var startX = 0, startY = 0, startPlayerX = 0, startPlayerY = 0;
+    var dragId = null, moved = false, pinching = false;
+    var pinchStartDist = 0, pinchStartSize = 100;
+    var longTimer = null, resizeMode = false, resizeStartY = 0, resizeStartSize = 100;
+    function pointerList() {
+      return Object.keys(pointers).map(function (k) { return pointers[k]; });
+    }
+    function setCardSize(v) {
+      if (!isFinite(v) || v <= 0) return;
+      var vr = Math.round(v * 1000) / 1000;
+      settings.playerSize = vr > 0 ? vr : v;
+      applyCardPosition();
+      document.getElementById("set-playersize").value = settings.playerSize;
+      document.getElementById("val-playersize").textContent = settings.playerSize + "%";
+    }
+    playerUiEl.addEventListener("pointerdown", function (e) {
+      if (settings.bgPlayMode) return; // Now Playing表示は固定（時計だけ動かせる）
+      if (e.button !== undefined && e.button > 0) return;
+      if (e.target.closest && e.target.closest("button, #player-progress, #player-resize-handle")) return;
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      try { playerUiEl.setPointerCapture(e.pointerId); } catch (err) {}
+      var list = pointerList();
+      if (list.length === 2) {
+        pinching = true; moved = true; draggingCard = true;
+        playerUiEl.classList.add("dragging");
+        if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+        showCard();
+        pinchStartDist = Math.max(1, Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y));
+        pinchStartSize = settings.playerSize || 100;
+      } else if (list.length === 1) {
+        dragId = e.pointerId;
+        startX = e.clientX; startY = e.clientY;
+        startPlayerX = settings.playerX || 0;
+        startPlayerY = settings.playerY || 0;
+        moved = false;
+        // 長押し（550ms）でリサイズモード: そのまま上下ドラッグで大きさ変更
+        var myId = e.pointerId;
+        if (longTimer) clearTimeout(longTimer);
+        longTimer = setTimeout(function () {
+          if (dragId !== myId || moved || !pointers[myId]) return;
+          resizeMode = true; moved = true; draggingCard = true;
+          resizeStartY = pointers[myId].y;
+          resizeStartSize = settings.playerSize || 100;
+          playerUiEl.classList.add("dragging");
+          playerUiEl.classList.add("resize-mode");
+          if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+          showCard();
+          showResizeBadge("カードサイズ " + resizeStartSize + "%（上下ドラッグ）");
+          if (navigator.vibrate) { try { navigator.vibrate(15); } catch (err) {} }
+        }, 550);
+      }
+    });
+    playerUiEl.addEventListener("pointermove", function (e) {
+      if (!pointers[e.pointerId]) return;
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (touchPinchTarget) return; // Touch Events側のピンチに任せる
+      if (resizeMode && e.pointerId === dragId) {
+        setCardSize(resizeStartSize * Math.exp(-(e.clientY - resizeStartY) * 0.005));
+        showResizeBadge("カードサイズ " + settings.playerSize + "%（上下ドラッグ）");
+        e.preventDefault();
+        return;
+      }
+      var list = pointerList();
+      if (pinching && list.length >= 2) {
+        var dist = Math.max(1, Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y));
+        setCardSize(pinchStartSize * dist / pinchStartDist);
+        e.preventDefault();
+        return;
+      }
+      if (dragId === null || e.pointerId !== dragId) return;
+      var dx = e.clientX - startX, dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 6) return;
+      if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+      moved = true;
+      draggingCard = true;
+      playerUiEl.classList.add("dragging");
+      if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+      showCard();
+      var scale = (settings.playerSize || 100) / 100;
+      var xPx = (startPlayerX / 100 * window.innerWidth) + dx;
+      var yPx = (startPlayerY / 100 * window.innerHeight) + dy;
+      var maxX = Math.max(-8, window.innerWidth - 24 - playerUiEl.offsetWidth * scale);
+      var minY = Math.min(8, -(window.innerHeight - 24 - playerUiEl.offsetHeight * scale));
+      xPx = clampNum(xPx, -8, maxX);
+      yPx = clampNum(yPx, minY, 8);
+      settings.playerX = round1(xPx / window.innerWidth * 100);
+      settings.playerY = round1(yPx / window.innerHeight * 100);
+      applyCardPosition();
+      document.getElementById("set-playerx").value = Math.round(settings.playerX);
+      document.getElementById("set-playery").value = Math.round(settings.playerY);
+      document.getElementById("val-playerx").textContent = Math.round(settings.playerX);
+      document.getElementById("val-playery").textContent = Math.round(settings.playerY);
+      e.preventDefault();
+    });
+    function endCardPointer(e) {
+      if (!pointers[e.pointerId]) return;
+      if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+      if (resizeMode && e.pointerId === dragId) {
+        resizeMode = false;
+        playerUiEl.classList.remove("resize-mode");
+        hideResizeBadge();
+      }
+      delete pointers[e.pointerId];
+      if (pointerList().length < 2) pinching = false;
+      if (e.pointerId === dragId) dragId = null;
+      if (pointerList().length === 0) {
+        playerUiEl.classList.remove("dragging");
+        if (moved) {
+          draggingCard = false;
+          suppressClickUntil = Date.now() + 350;
+          saveSettings();
+          scheduleCardAutoHide(false);
+        }
+        moved = false;
+      }
+    }
+    playerUiEl.addEventListener("pointerup", endCardPointer);
+    playerUiEl.addEventListener("pointercancel", endCardPointer);
+    playerUiEl.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      setCardSize((settings.playerSize || 100) * Math.exp(-e.deltaY * 0.0015));
+      saveSettings();
+    }, { passive: false });
+    // 右上ハンドルをドラッグしてリサイズ（右・上へ引くと大きくなる）
+    var handleEl = document.getElementById("player-resize-handle");
+    if (handleEl) {
+      var hId = null, hStartX = 0, hStartY = 0, hStartSize = 100, hStartW = 300;
+      handleEl.addEventListener("pointerdown", function (e) {
+        if (e.button !== undefined && e.button > 0) return;
+        e.preventDefault(); e.stopPropagation();
+        hId = e.pointerId;
+        hStartX = e.clientX; hStartY = e.clientY;
+        hStartSize = settings.playerSize || 100;
+        hStartW = Math.max(1, playerUiEl.getBoundingClientRect().width);
+        draggingCard = true;
+        if (cardHideTimer) { clearTimeout(cardHideTimer); cardHideTimer = null; }
+        showCard();
+        try { handleEl.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      handleEl.addEventListener("pointermove", function (e) {
+        if (hId === null || e.pointerId !== hId) return;
+        var delta = ((e.clientX - hStartX) - (e.clientY - hStartY)) / Math.SQRT2;
+        setCardSize(hStartSize * (hStartW + delta) / hStartW);
+        e.preventDefault();
+      });
+      function endHandle(e) {
+        if (hId === null || e.pointerId !== hId) return;
+        hId = null;
+        draggingCard = false;
+        suppressClickUntil = Date.now() + 350;
+        saveSettings();
+        scheduleCardAutoHide(false);
+      }
+      handleEl.addEventListener("pointerup", endHandle);
+      handleEl.addEventListener("pointercancel", endHandle);
+    }
+  })();
+  /*PLAYER-UI-END*/
+
+  // ---- 右端タスクバー ----
+  function tbDate() {
+    var d = new Date();
+    var el = document.getElementById("tb-date");
+    if (el) el.textContent = (d.getMonth() + 1) + "/" + d.getDate();
+  }
+  function applyPresetAt(i) {
+    ensurePresets();
+    var pr = settings.presets[i];
+    if (!pr || !pr.snapshot) return;
+    applySnapshot(pr.snapshot);
+    saveSettings(); syncPanel(); applySettings();
+  }
+  document.getElementById("tb-settings").addEventListener("click", function () {
+    document.getElementById("settings-btn").click();
+  });
+  document.getElementById("tb-p1").addEventListener("click", function () { applyPresetAt(0); });
+  document.getElementById("tb-p2").addEventListener("click", function () { applyPresetAt(1); });
+  tbDate();
+  setInterval(tbDate, 60000);
+  applySettings();
+  setInterval(tick, 1000);
+  scheduleAutoHide();
+
+  // Wake Lock（iOS 16.4以降のSafariで利用可。非対応でもエラーにしない）
+  var wakeLock = null;
+  function requestWakeLock() {
+    if (!("wakeLock" in navigator)) return;
+    navigator.wakeLock.request("screen").then(function (lock) {
+      wakeLock = lock;
+    }).catch(function () { /* 取得できなくても続行 */ });
+  }
+  requestWakeLock();
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") requestWakeLock();
+  });
+})();
+</script>
+</body>
+</html>
