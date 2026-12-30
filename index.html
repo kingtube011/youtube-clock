@@ -10,6 +10,42 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
+<!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
+<meta name="app-build" content="20261230-1430">
+<script>
+/* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
+   公開した変更が反映されない問題への対策。起動時と画面復帰時に
+   サーバーの最新版ビルドIDを確認し、違えば1回だけ読み直す。
+   設定・プリセットはlocalStorageにあるため読み直しても保持される。 */
+(function () {
+  if (!/^https?:$/.test(location.protocol)) return;
+  var current = "";
+  var meta = document.querySelector('meta[name="app-build"]');
+  if (meta) current = meta.getAttribute("content") || "";
+  var lastCheck = 0;
+  function check() {
+    var now = Date.now();
+    if (now - lastCheck < 10 * 60 * 1000) return;
+    lastCheck = now;
+    fetch("index.html?vcheck=" + now, { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.text() : ""; })
+      .then(function (html) {
+        var m = html.match(/name="app-build" content="([^"]+)"/);
+        if (!m || !m[1] || m[1] === current) return;
+        var tried = "";
+        try { tried = sessionStorage.getItem("yc-update-tried") || ""; } catch (e) {}
+        if (tried === m[1]) return; /* 読み直しても古いままなら繰り返さない */
+        try { sessionStorage.setItem("yc-update-tried", m[1]); } catch (e) {}
+        location.replace(location.pathname + "?v=" + encodeURIComponent(m[1]) + location.hash);
+      })
+      .catch(function () { /* オフライン等では何もしない */ });
+  }
+  check();
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) check();
+  });
+})();
+</script>
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.json">
 <style>
@@ -394,49 +430,64 @@
   body.bg-mode #tap-catcher { display: none; }
   body.bg-mode #clock-box { z-index: 12; }
   body.bg-mode #player-ui {
-    left: 0; right: 0; top: 0; bottom: 0; width: auto;
-    padding: calc(28px + env(safe-area-inset-top)) calc(36px + env(safe-area-inset-right))
-             calc(14px + env(safe-area-inset-bottom)) calc(36px + env(safe-area-inset-left));
+    left: 0; right: 0; top: 0; bottom: 0;
+    width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh;
+    box-sizing: border-box; overflow: hidden;
+    padding: calc(20px + env(safe-area-inset-top)) calc(28px + env(safe-area-inset-right))
+             calc(6px + env(safe-area-inset-bottom)) calc(28px + env(safe-area-inset-left));
     background: transparent !important; border: 0; box-shadow: none;
     -webkit-backdrop-filter: none; backdrop-filter: none;
     border-radius: 0; cursor: default;
     display: grid;
-    grid-template-columns: minmax(220px, 42%) 1fr;
-    grid-template-rows: 1fr auto auto auto;
+    /* minmax(0,…)＋項目のmin-width:0で、1行タイトルの中身が
+       グリッドを画面外へ押し広げないようにする */
+    grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto auto;
     grid-template-areas:
       "thumb title"
       "thumb progress"
       "thumb times"
       "thumb controls";
-    column-gap: 44px; row-gap: 2px; align-items: end;
+    column-gap: 36px; row-gap: 1px; align-items: end;
   }
+  body.bg-mode #player-ui > * { min-width: 0; max-width: 100%; }
   body.bg-mode #player-thumb-wrap {
-    grid-area: thumb; align-self: center; border-radius: 20px;
+    grid-area: thumb; align-self: center; border-radius: 16px;
     box-shadow: 0 24px 60px rgba(0,0,0,0.45);
   }
-  body.bg-mode #player-meta { grid-area: title; align-self: start; margin-top: 6vh; }
+  body.bg-mode #player-meta {
+    grid-area: title; align-self: start; margin-top: 5vh;
+    min-width: 0; overflow: hidden;
+  }
   body.bg-mode #player-title {
-    margin-top: 0; font-size: clamp(15px, 2.4vw, 24px); line-height: 1.25;
+    margin-top: 0; font-size: clamp(14px, 2vw, 17px); line-height: 1.25;
+    max-width: 100%; overflow: hidden;
   }
   body.bg-mode #player-author {
-    margin-top: 4px; font-size: clamp(12px, 1.6vw, 17px); opacity: 0.85;
+    margin-top: 3px; font-size: clamp(11px, 1.4vw, 13px); opacity: 0.85;
+    max-width: 100%;
   }
   body.bg-mode #player-visualizer { display: none; }
-  body.bg-mode #player-progress { grid-area: progress; height: 14px; margin-top: 0; }
-  body.bg-mode #player-times { grid-area: times; font-size: 11px; }
-  body.bg-mode #player-controls { grid-area: controls; margin-top: 4px; }
-  body.bg-mode #player-controls button { width: 42px; height: 42px; }
-  body.bg-mode #player-controls button svg { width: 17px; height: 17px; }
-  body.bg-mode #pc-playpause { width: 56px !important; height: 56px !important; }
-  body.bg-mode #pc-playpause svg { width: 24px; height: 24px; }
+  body.bg-mode #player-progress {
+    grid-area: progress; height: 10px; margin-top: 0;
+    width: 100%; min-width: 0;
+  }
+  body.bg-mode #player-times { grid-area: times; font-size: 10px; width: 100%; min-width: 0; }
+  body.bg-mode #player-controls {
+    grid-area: controls; margin-top: 2px; width: 100%; min-width: 0;
+  }
+  body.bg-mode #player-controls button { width: 30px; height: 30px; }
+  body.bg-mode #player-controls button svg { width: 13px; height: 13px; }
+  body.bg-mode #pc-playpause { width: 38px !important; height: 38px !important; }
+  body.bg-mode #pc-playpause svg { width: 16px; height: 16px; }
   body.bg-mode #player-resize-handle { display: none; }
   @media (orientation: portrait) {
     body.bg-mode #player-ui {
-      grid-template-columns: 1fr;
-      grid-template-rows: auto 1fr auto auto auto;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr) auto auto auto;
       grid-template-areas: "thumb" "title" "progress" "times" "controls";
-      padding-left: calc(24px + env(safe-area-inset-left));
-      padding-right: calc(24px + env(safe-area-inset-right));
+      padding-left: calc(20px + env(safe-area-inset-left));
+      padding-right: calc(20px + env(safe-area-inset-right));
     }
     body.bg-mode #player-thumb-wrap { align-self: start; margin-top: 4vh; }
     body.bg-mode #player-meta { margin-top: 3vh; }
