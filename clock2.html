@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-5300">
+<meta name="app-build" content="20261230-5400">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -1425,6 +1425,15 @@
   var pendingAdNudges = 0;        // 判定保留中のplay促し回数（世代ごと上限あり）
   var lastPendingAdNudgeAt = 0;   // 判定保留中の最後の促し時刻
   var unconfirmedNonPlayingSince = 0; // 本編未確認で未開始/cued/bufferingが続く開始時刻
+  var mutedStartFallback = false; // 音あり開始が通らずミュート開始へ切り替え済みか
+  var soundStartAttempts = 0;     // この未確認区間で音あり開始を試みた回数
+  var soundStartSince = 0;        // この未確認区間で音あり開始を始めた時刻
+  var diagMutedFallback = "-";    // 診断用: フォールバック発動情報
+  function resetMutedStartFallback() {
+    mutedStartFallback = false;
+    soundStartAttempts = 0;
+    soundStartSince = 0;
+  }
   function clearPendingAdSuspected() {
     pendingAdSuspected = false;
     pendingAdSource = "";
@@ -1462,6 +1471,24 @@
     return { candidateSince: since, pending: (s.now - since >= 3000) };
   }
   /*PENDING-EVAL-END*/
+  /*FALLBACK-EVAL-START*/
+  // ミュート開始フォールバックの発動判定（純関数）。
+  // 音あり開始を先に試み、未確認のまま未開始/cued/buffering/一時停止が
+  // 続いて判定保留に入り、音あり試行が3回以上または開始から6秒以上
+  // 経っても再生されなければ、ミュート開始へ切り替える。
+  // 強い広告判定（別動画ID等）・手動停止・終了・エラー・明示ミュート・
+  // 本編確認済みでは発動しない（広告中無操作を壊さない）。
+  function evaluateMutedFallback(s) {
+    if (s.already || s.explicitMuted || s.contentConfirmed ||
+        s.userPaused || s.playbackEnded || s.playerError || s.bgStandby ||
+        s.adGuard || s.otherVideo) return false;
+    if (!(s.state === -1 || s.state === 5 || s.state === 3 ||
+          s.state === 2)) return false;
+    if (!s.pendingAd) return false;
+    return (s.soundAttempts || 0) >= 3 ||
+      (s.soundStartMs != null && s.soundStartMs >= 6000);
+  }
+  /*FALLBACK-EVAL-END*/
   var adCooldownUntil = 0;      // 広告終了後60秒の再読み込み禁止期限
   var adEndedAt = 0;
   var lastReloadAt = 0;         // 診断用: 最終リロード時刻
@@ -1545,6 +1572,7 @@
     quickResumeNudges = 0;
     lastQuickResumeNudgeAt = 0;
     contentConfirmed = false;
+    resetMutedStartFallback(); // 広告明けはまず音あり促しから数え直す
     setPlaybackState(PlaybackState.AD_COOLDOWN, "ad-ended");
   }
   // 広告終了後に本編IDへ戻ったことを確認したら、再生位置の進行を
@@ -1564,6 +1592,7 @@
     adActiveNow = false;
     contentConfirmed = true;
     initialPlayPending = false;
+    mutedStartFallback = false; // 本編確認後は解除経路へ（診断履歴は残す）
     quickResumeUntil = 0;
     // adCooldownUntil（広告後60秒の再読み込み禁止）は消さない。
     setPlaybackState(PlaybackState.CONTENT_CONFIRMED, reason || "content-returned");
@@ -1586,6 +1615,7 @@
     pendingAdNudges = 0;
     lastPendingAdNudgeAt = 0;
     unconfirmedNonPlayingSince = 0;
+    resetMutedStartFallback();
     clearPendingAdSuspected();
     freezeStage = 0;
     lastProgressAt = Date.now();
@@ -1620,7 +1650,7 @@
   // 待たずに解除＋設定音量を適用してから再生・読み込みを試みる。
   // 呼び出し側で広告中無操作のガードを通過した後にだけ呼ぶこと
   // （切替・読み込み自体が明示操作の場合はその開始として扱う）。
-  function prepareAudioForStart(reason) {
+  function prepareAudioForStart(reason, userGesture) {
     var r = reason || "play";
     if (typeof muted !== "undefined" && muted) {
       diagLastStartAudio = "ミュート維持（明示）:" + r;
@@ -1628,6 +1658,17 @@
       requestMute("explicit");
       return false;
     }
+    if (mutedStartFallback && !userGesture) {
+      // フォールバック中はミュートのまま開始し、本編確認後に解除する。
+      diagLastStartAudio = "ミュート開始フォールバック:" + r;
+      pendingUnmute = true;
+      audioFixNeeded = true;
+      requestMute("muted-start-fallback");
+      return false;
+    }
+    if (userGesture) mutedStartFallback = false; // 明示操作は音ありに戻す
+    soundStartAttempts++;
+    if (!soundStartSince) soundStartSince = Date.now();
     if (!player || typeof player.unMute !== "function") {
       diagLastStartAudio = "音あり試行（player未準備）:" + r;
       pendingUnmute = true;
@@ -1691,6 +1732,7 @@
         adActiveNow = false;
         contentConfirmed = true;
         initialPlayPending = false;
+        mutedStartFallback = false;
         quickResumeUntil = 0;
         setPlaybackState(PlaybackState.CONTENT_CONFIRMED, reason || "unmute");
       } else {
@@ -1759,8 +1801,23 @@
     // 広告中無操作を壊さない）。明示ミュート中だけ維持する。
     // ただし判定保留中の促しはplayVideoのみとし、解除・音量には触らない
     // （広告だった場合に音声制御を当てないため。本編確認後に解除する）。
-    if (!opts.pendingNudge) prepareAudioForStart(reason || "play");
-    else if (typeof muted === "undefined" || !muted) pendingUnmute = true;
+    if (!opts.pendingNudge) {
+      prepareAudioForStart(reason || "play", !!opts.user);
+    } else if (typeof muted !== "undefined" && muted) {
+      pendingUnmute = false; // 明示ミュートはそのまま
+    } else if (mutedStartFallback) {
+      // 判定保留中の促しでも、フォールバック発動後はミュートのまま
+      // playVideoだけ行う（再読み込み・seek・解除はしない）。
+      pendingUnmute = true;
+      audioFixNeeded = true;
+      diagLastStartAudio = "ミュート開始フォールバック:" + (reason || "play");
+      requestMute("muted-start-fallback");
+    } else {
+      pendingUnmute = true;
+      // 音あり促しの回数・開始時刻もフォールバック判定に数える。
+      soundStartAttempts++;
+      if (!soundStartSince) soundStartSince = Date.now();
+    }
     try { player.playVideo(); } catch (e) { return false; }
     if (!opts.user) noteDiagAction("play", reason || "play");
     if (playbackState !== PlaybackState.AD_COOLDOWN &&
@@ -1792,7 +1849,7 @@
     if (!player || typeof player.loadVideoById !== "function") return false;
     contentConfirmed = false;
     clearPendingAdSuspected();
-    prepareAudioForStart(reason || "load"); // 音ありで読み込み開始
+    prepareAudioForStart(reason || "load", false); // 音あり開始（フォールバック中はミュート開始）
     try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
     try {
       player.loadVideoById({ videoId: videoIdToLoad,
@@ -1806,7 +1863,7 @@
     if (adGuardActive()) return false;
     if (!player || typeof player[action] !== "function") return false;
     contentConfirmed = false;
-    prepareAudioForStart(reason || action); // 音ありで開始
+    prepareAudioForStart(reason || action, false); // 音あり開始（フォールバック中はミュート開始）
     try {
       if (action === "loadPlaylist") player.loadPlaylist(arg);
       else if (action === "playVideoAt") player.playVideoAt(arg);
@@ -2017,6 +2074,7 @@
     pendingAdNudges = 0; // 判定保留中の促し上限は動画（世代）ごとに数え直す
     lastPendingAdNudgeAt = 0;
     unconfirmedNonPlayingSince = 0;
+    resetMutedStartFallback(); // 新しい動画は音あり開始から試す
     progressVideoId = null;
     lastProgressTime = -1;
     emptyIdAdvancedSince = 0;
@@ -2350,6 +2408,7 @@
         var wasConfirmed = contentConfirmed;
         contentConfirmed = true;
         initialPlayPending = false;
+        mutedStartFallback = false; // 本編確認後は解除経路へ
         sawOtherPlaying = false;
         suspectedAdPlaying = false;
         clearPendingAdSuspected();
@@ -2370,6 +2429,7 @@
         if (now - emptyIdAdvancedSince >= 2000) {
           contentConfirmed = true;
           initialPlayPending = false;
+          mutedStartFallback = false;
           adActiveNow = false;
           quickResumeUntil = 0;
           setPlaybackState(PlaybackState.CONTENT_CONFIRMED, "content-advanced-empty-id");
@@ -2413,6 +2473,40 @@
       }
       if (advanced && lastUnmuteAt && now - lastUnmuteAt > 10000) {
         unmutePauseStreak = 0;
+      }
+    }
+    // 音あり開始が通らないまま判定保留が続いたら、ミュート開始へ
+    // 切り替える。発動自体はmuteのみで、再生促しは直後の
+    // evaluateStall（判定保留中の上限9回・間隔維持）に任せるため、
+    // 再読み込み・seekは増えず無限広告にはならない。
+    if (evaluateMutedFallback({
+          already: mutedStartFallback,
+          explicitMuted: !!muted,
+          contentConfirmed: contentConfirmed,
+          userPaused: userPaused,
+          playbackEnded: playbackEnded,
+          playerError: playerError,
+          bgStandby: bgStandby,
+          adGuard: adGuardActive(),
+          otherVideo: otherPlaying,
+          state: state,
+          pendingAd: pendingAdSuspected,
+          soundAttempts: soundStartAttempts,
+          soundStartMs: soundStartSince ? now - soundStartSince : null
+        })) {
+      mutedStartFallback = true;
+      pendingUnmute = true;
+      audioFixNeeded = true;
+      diagMutedFallback = "発動 " + new Date(now).toTimeString().slice(0, 8) +
+        "（音あり" + soundStartAttempts + "回・" +
+        (soundStartSince ? Math.round((now - soundStartSince) / 1000) : 0) +
+        "秒で未再生）";
+      diagLastStartAudio = "ミュート開始フォールバック:pending-ad";
+      requestMute("muted-start-fallback");
+      // 次の判定保留促しをすぐ1回試せるよう間隔だけ開ける
+      // （回数上限9回はそのまま。直近促しから3秒未満でも1回だけ）。
+      if (pendingAdNudges > 0 && pendingAdNudges < 9) {
+        lastPendingAdNudgeAt = Math.min(lastPendingAdNudgeAt, now - 10000);
       }
     }
     var action = evaluateStall({
@@ -4571,6 +4665,9 @@
             Math.max(0, Math.round((Date.now() - pendingAdSince) / 1000)) +
             "秒 / 促し" + pendingAdNudges + "/9回"
           : "なし") +
+        "\nミュート開始フォールバック: " +
+          (mutedStartFallback ? "発動中" : "未発動") + " / " + diagMutedFallback +
+          " / 音あり試行" + soundStartAttempts + "回" +
         "\n0戻し直近: " + diagLastZeroReset;
       if (diagEl.textContent !== diagText) diagEl.textContent = diagText;
     }
