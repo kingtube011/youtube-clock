@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-4500">
+<meta name="app-build" content="20261230-4600">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -1414,6 +1414,9 @@
   var diagCurrentTime = -1;
   var diagOperationSource = "-";
   var diagStateReason = "-";
+  var pageWasHidden = false;    // ページ復帰（visibilitychange/pageshow）判定用
+  var resumeAttemptedThisReturn = false; // 同じ復帰で促しを繰り返さない
+  var diagLastResume = "-";     // 診断用: 直近のページ復帰判定
   function setPlaybackState(next, reason) {
     if (next) playbackState = next;
     diagStateReason = reason || "-";
@@ -1577,7 +1580,11 @@
     if (obs.videoId && expectedContentId && obs.videoId !== expectedContentId) {
       return false; // 別動画・判定保留では触らない
     }
-    if (!contentConfirmed) requestMute("load-start");
+    // 本編未確認時と、ページ復帰など明示的にミュート開始する場合だけ
+    // play前にミュートする（広告等のガード通過後なので無操作条件を壊さない）。
+    if (!contentConfirmed || opts.muteFirst) {
+      requestMute(opts.muteFirst ? (reason || "play") : "load-start");
+    }
     try { player.playVideo(); } catch (e) { return false; }
     if (!opts.user) noteDiagAction("play", reason || "play");
     if (playbackState !== PlaybackState.AD_COOLDOWN &&
@@ -1630,6 +1637,117 @@
     setPlaybackState(PlaybackState.CONTENT_LOADING, reason || action);
     return true;
   }
+  /*RESUME-EVAL-START*/
+  // ページ復帰時の再生判定（純関数）。
+  // 戻り値: "play" | "play-initial" | "play-quick" | "skip-*"
+  // 広告中・本編再生中・手動停止中・判定保留（BUFFERING等）は無操作。
+  // 広告保護期間（AD_COOLDOWN）は促し最大2回の上限を迂回せず、
+  // 初期再生中は合計最大3回の上限を迂回しない。拒否されても
+  // 同じ復帰では繰り返さず、再生ボタンのままにする。
+  function evaluateResume(s) {
+    if (!s.returned) return "skip-initial"; // 新規オープンは初期再生に任せる
+    if (!s.hasPlayer) return "skip-no-player"; // onReadyの初期再生に任せる
+    if (s.bgStandby || s.userPaused || s.manualPaused ||
+        s.playbackEnded || s.playerError) return "skip-manual";
+    if (s.adGuard || s.otherVideo) return "skip-ad"; // 広告中は完全無操作
+    if (s.pendingAdSuspected) return "skip-pending-ad"; // 判定保留は見張りに任せる
+    if (s.state === 1) return "skip-playing"; // 本編再生中は再読み込みしない
+    if (s.state === 3) return "skip-buffering"; // BUFFERINGは判定保留
+    if (s.state === 0) return "skip-ended"; // 終了処理（ループ等）は既存経路
+    if (!(s.state === 2 || s.state === 5 || s.state === -1)) return "skip-state";
+    if (s.attemptedThisReturn) return "skip-attempted";
+    if (s.adCooldown) {
+      if (s.quickResume && (s.quickNudges || 0) < 2 &&
+          ((s.quickNudges || 0) === 0 || s.sinceNudgeMs == null ||
+           s.sinceNudgeMs >= 10000)) return "play-quick";
+      return "skip-cooldown";
+    }
+    if (s.initialPending) {
+      return ((s.initialAttempts || 0) < 3) ? "play-initial" : "skip-initial-cap";
+    }
+    return "play";
+  }
+  /*RESUME-EVAL-END*/
+  // ページ復帰（タブ再表示・Safari/Chromeから戻る・iPhone画面復帰・
+  // bfcache復帰）で、停止していればミュート開始で再生を1回だけ試みる。
+  // 直接 playVideo/mute/unMute は呼ばず、requestPlay（ミュート開始）→
+  // 本編確認後に見張りの maybeUnmute で解除、の既存一本化経路を通す。
+  function resumePlayback(source, returned) {
+    if (document.hidden) return "skip-hidden";
+    if (!returned) {
+      diagLastResume = source + ":skip-initial";
+      return "skip-initial"; // 新規オープン・再読み込みは初期再生が担当
+    }
+    pageWasHidden = false;
+    var now = Date.now();
+    // バックグラウンドにいた時間を停止・凍結と誤認して、復帰直後に
+    // 見張りが再読み込みしないよう、停止時刻だけ数え直す。
+    lastProgressAt = now;
+    freezeStage = 0;
+    var obs = observePlayer();
+    var decision = evaluateResume({
+      returned: true,
+      hasPlayer: !!(player && typeof player.getPlayerState === "function"),
+      bgStandby: bgStandby,
+      userPaused: userPaused,
+      manualPaused: playbackState === PlaybackState.MANUAL_PAUSED,
+      playbackEnded: playbackEnded,
+      playerError: playerError,
+      adGuard: adGuardActive(),
+      otherVideo: !!obs.videoId && !!expectedContentId &&
+        obs.videoId !== expectedContentId,
+      pendingAdSuspected: pendingAdSuspected,
+      state: obs.state,
+      attemptedThisReturn: resumeAttemptedThisReturn,
+      adCooldown: now < adCooldownUntil ||
+        playbackState === PlaybackState.AD_COOLDOWN,
+      quickResume: now < quickResumeUntil,
+      quickNudges: quickResumeNudges,
+      sinceNudgeMs: lastQuickResumeNudgeAt ? now - lastQuickResumeNudgeAt : null,
+      initialPending: initialPlayPending,
+      initialAttempts: initialPlayAttempts
+    });
+    diagLastResume = source + ":" + decision;
+    if (decision === "play" || decision === "play-initial" ||
+        decision === "play-quick") {
+      pendingUnmute = !muted; // 本編確認後に解除（自分でミュート中は解除しない）
+      var opts = { muteFirst: true, generation: playbackGeneration };
+      if (decision === "play-initial") opts.initial = true;
+      if (decision === "play-quick") opts.quick = true;
+      if (requestPlay("page-resume", opts)) {
+        resumeAttemptedThisReturn = true; // 同じ復帰では繰り返さない
+        if (decision === "play-initial") {
+          initialPlayAttempts++;
+          lastInitialPlayAt = now;
+        }
+        if (decision === "play-quick") {
+          quickResumeNudges++;
+          lastQuickResumeNudgeAt = now;
+        }
+      }
+    }
+    // 広告終了遷移・本編確認・音声解除は500ms見張りに即時確認させる。
+    // 見張り自体も広告中は無操作なので、ここで操作は増えない。
+    schedulePlaybackWatch(0);
+    return decision;
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      pageWasHidden = true;
+      resumeAttemptedThisReturn = false;
+      return;
+    }
+    resumePlayback("visibilitychange", true);
+  });
+  window.addEventListener("pagehide", function () {
+    pageWasHidden = true;
+    resumeAttemptedThisReturn = false;
+  });
+  window.addEventListener("pageshow", function (e) {
+    // 初回表示（persistedでない・隠れていない）は初期再生に任せ、
+    // bfcache復帰と、隠れていた状態からの復帰だけ再生を試みる。
+    resumePlayback("pageshow", !!((e && e.persisted) || pageWasHidden));
+  });
   // 音量適用の唯一の経路（iOSでは仕様上JSから音量変更できず無効。
   // PC等ではミュート解除時・スライダー操作時・プリセット適用時に効く）
   function applyVolume() {
@@ -4121,7 +4239,8 @@
         " / 解除保留: " + (pendingUnmute ? "あり" : "なし") +
         "\n促し: " + diagNudgeCount + "回 / 再読み込み: " + diagReloadCount +
         "回 / 直近: " + diagLastAction +
-        " / 初期再生: " + (initialPlayPending ? "未再生(" + initialPlayAttempts + "回促し)" : "再生済み");
+        " / 初期再生: " + (initialPlayPending ? "未再生(" + initialPlayAttempts + "回促し)" : "再生済み") +
+        " / ページ復帰: " + diagLastResume;
       if (diagEl.textContent !== diagText) diagEl.textContent = diagText;
     }
     var hasPlaylist = !!expectedPlaylistId;
