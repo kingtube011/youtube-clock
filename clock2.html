@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-3900">
+<meta name="app-build" content="20261230-4000">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -1128,6 +1128,7 @@
   <button id="tb-settings" type="button" aria-label="設定">⚙</button>
   <button id="tb-p1" type="button" aria-label="プリセット①">①</button>
   <button id="tb-p2" type="button" aria-label="プリセット②">②</button>
+  <button id="tb-reload" type="button" aria-label="時計ページをリロード" title="時計ページをリロード">↻</button>
 </nav>
 <div id="buttons">
   <button id="reload-btn" aria-label="現在の動画・ライブを再読み込み">🔄</button>
@@ -4175,6 +4176,14 @@
   });
   document.getElementById("tb-p1").addEventListener("click", function () { applyPresetAt(0); });
   document.getElementById("tb-p2").addEventListener("click", function () { applyPresetAt(1); });
+  document.getElementById("tb-reload").addEventListener("click", function () {
+    /* 設定・プリセットはlocalStorageにあるため保持される。
+       URLを汚さないよう通常リロードにし、起動時の自動更新チェック
+       （no-store取得）が最新版への読み直しを担う。手動リロード時は
+       前回の読み直し試行記録を消して更新チェックを再度効かせる。 */
+    try { sessionStorage.removeItem("yc-update-tried"); } catch (e) {}
+    location.reload();
+  });
   tbDate();
   tbRefresh();
   setInterval(tbDate, 60000);
