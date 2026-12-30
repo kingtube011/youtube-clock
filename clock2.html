@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-2600">
+<meta name="app-build" content="20261230-3000">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -611,6 +611,7 @@
     body.bg-mode #time { font-size: 13vh !important; line-height: 1; }
     body.bg-mode #date { position: static !important; font-size: 14px !important; margin: 6px 0 0 !important; }
   }
+  @keyframes fadeOnly { from { opacity: 0; } to { opacity: 1; } }
   @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
   /* ===== 画像3に合わせた見た目の調整 ===== */
   @media (orientation: landscape) {
@@ -718,9 +719,10 @@
   body.bg-mode { --card-h: 44dvh; --thumb: var(--card-h); --left-col: calc(24px + env(safe-area-inset-left) + var(--card-h) + 28px); }
   @media (orientation: landscape) {
     body.bg-mode #player-ui {
-      top: 50% !important; bottom: auto !important;
+      top: calc(50% - var(--card-h) / 2) !important; bottom: auto !important;
       height: var(--card-h) !important;
-      transform: translateY(-50%);
+      transform: none !important;
+      animation: fadeOnly .6s ease both !important;
       padding: 0 calc(64px + env(safe-area-inset-right)) 0 calc(24px + env(safe-area-inset-left));
       grid-template-columns: var(--card-h) minmax(0, 1fr);
       grid-template-rows: auto 1fr auto 1fr auto 46px;
@@ -741,6 +743,74 @@
     }
     body.bg-mode #time { font-size: min(8.5dvh, 8.5vw) !important; white-space: nowrap; flex: 0 0 auto; }
     body.bg-mode #date { font-size: 13px !important; white-space: nowrap; flex: 0 0 auto; margin: 0 !important; }
+  }
+  /* ===== 画像（mock）に合わせた最終配置。縦向きは対象外 ===== */
+  body.bg-mode { --card-h: 48dvh; --thumb: var(--card-h); --left-col: calc(24px + env(safe-area-inset-left) + var(--card-h) + 28px); }
+  @media (orientation: landscape) {
+    body.bg-mode #player-ui {
+      top: calc(50% - var(--card-h) / 2) !important; bottom: auto !important;
+      height: var(--card-h) !important; transform: none !important;
+      animation: fadeOnly .6s ease both !important;
+      padding: 0 calc(64px + env(safe-area-inset-right)) 0 calc(24px + env(safe-area-inset-left));
+      column-gap: 28px;
+      /* 行の高さは サムネイルの高さ(--card-h)に対する割合。画像の位置に合わせる */
+      grid-template-columns: var(--card-h) minmax(0, 1fr);
+      grid-template-rows: calc(var(--card-h)*0.26) calc(var(--card-h)*0.08) calc(var(--card-h)*0.256)
+                          calc(var(--card-h)*0.038) calc(var(--card-h)*0.067) calc(var(--card-h)*0.039)
+                          calc(var(--card-h)*0.26);
+      grid-template-areas: "thumb title" "thumb ." "thumb controls" "thumb ." "thumb progress" "thumb ." "thumb clock";
+    }
+    body.bg-mode #player-thumb-wrap { width: var(--card-h) !important; height: var(--card-h) !important; align-self: start; }
+    body.bg-mode #player-meta { align-self: start; }
+    body.bg-mode #player-title { font-size: clamp(18px, 4.8dvh, 22px); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    body.bg-mode #player-title .title-scroll { animation: none !important; transform: none !important; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    body.bg-mode #player-author { font-size: 14px; color: #9a9a9a; opacity: 1; margin-top: 4px; }
+    /* 操作ボタン: 中央に 前・再生・次。前後は暗い丸、再生は大きなオレンジの丸 */
+    body.bg-mode #player-controls { grid-area: controls; align-self: center; height: calc(var(--card-h)*0.256); display: flex; justify-content: center; align-items: center; }
+    body.bg-mode .pc-group { gap: 16px; }
+    body.bg-mode #player-controls #pc-prev, body.bg-mode #player-controls #pc-next {
+      width: 37px !important; height: 37px !important; border-radius: 50%; border: 0 !important;
+      background: #1e1e1e !important; box-shadow: none !important; color: #fff !important;
+    }
+    body.bg-mode #player-controls #pc-prev svg, body.bg-mode #player-controls #pc-next svg { width: 13px !important; height: 13px !important; }
+    body.bg-mode #player-controls #pc-playpause {
+      width: 50px !important; height: 50px !important; border-radius: 50%; border: 0 !important;
+      background: var(--accent, #ff4d00) !important; color: #fff !important; box-shadow: none !important;
+    }
+    body.bg-mode #player-controls #pc-playpause svg { width: 20px !important; height: 20px !important; }
+    body.bg-mode #player-controls button:active { transform: scale(.92); }
+    /* 再生バー: 細い線。つまみなし */
+    body.bg-mode #player-progress { grid-area: progress; align-self: center; height: 12px; width: 100%; }
+    body.bg-mode #player-progress-track, body.bg-mode #player-progress-fill { height: 3px; }
+    body.bg-mode #player-progress-track { background: #2a2a2a; }
+    body.bg-mode #player-progress-fill { background: var(--accent, #ff4d00) !important; }
+    body.bg-mode #player-progress-fill::after { display: none !important; }
+    /* 時計: 区切り線の下。左に時刻（秒は強調色）、右に日付 */
+    body.bg-mode #clock-box {
+      top: calc(50dvh + var(--card-h) / 2 - var(--card-h) * 0.26) !important; bottom: auto !important;
+      height: calc(var(--card-h) * 0.26) !important;
+      left: var(--left-col); right: calc(64px + env(safe-area-inset-right));
+      display: flex !important; flex-direction: row !important; align-items: center !important;
+      justify-content: space-between !important; text-align: left !important; padding: 0 !important;
+      border-top: 1px solid #2a2a2a;
+    }
+    body.bg-mode #time { font-size: min(8.5dvh, 8.5vw) !important; font-weight: 200; white-space: nowrap; flex: 0 0 auto; }
+    body.bg-mode #ss, body.bg-mode #time .sec { color: var(--accent, #ff4d00); font-size: 0.45em; margin-left: 4px; }
+    body.bg-mode #date { font-size: 14px !important; font-weight: 400; color: #9a9a9a; white-space: nowrap; flex: 0 0 auto; margin: 0 !important; }
+  }
+  /* ===== 最終上書き（画像に合わせる。設定由来の個別スタイルより優先） ===== */
+  @media (orientation: landscape) {
+    body.bg-mode #player-controls button#pc-prev, body.bg-mode #player-controls button#pc-next {
+      background: #1e1e1e !important; border: 0 !important; border-radius: 50% !important;
+      width: 37px !important; height: 37px !important; color: #fff !important;
+    }
+    body.bg-mode #time { font-weight: 200 !important; }
+    body.bg-mode #ss, body.bg-mode #time .sec { color: var(--accent, #ff4d00) !important; font-weight: 400 !important; }
+    body.bg-mode #date { font-weight: 400 !important; color: #9a9a9a !important; }
+  }
+  @media (orientation: landscape) {
+    /* 秒（時刻の後ろのspan）はアクセントカラー・不透明度1 */
+    body.bg-mode #time > span { color: var(--accent, #ff4d00) !important; opacity: 1 !important; font-weight: 400 !important; }
   }
 </style>
 </head>
