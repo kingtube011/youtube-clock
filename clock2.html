@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-5500">
+<meta name="app-build" content="20261230-5600">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -1455,6 +1455,60 @@
   var soundStartAttempts = 0;     // この未確認区間で音あり開始を試みた回数
   var soundStartSince = 0;        // この未確認区間で音あり開始を始めた時刻
   var diagMutedFallback = "-";    // 診断用: フォールバック発動情報
+  var frozenRecoveryActive = false; // 本編確認済み・位置凍結からのミュート再開中か
+  var frozenRecoveryNudges = 0;     // 凍結再開のplay促し回数（上限9回）
+  var lastFrozenRecoveryAt = 0;     // 凍結再開で最後に促した時刻
+  var frozenRecoveryCycles = 0;     // 解除後に再び凍結/停止した回数（解除上限判定）
+  var frozenRecoveryUnmuteAt = 0;   // 凍結再開後に解除した時刻
+  var diagFrozenRecovery = "-";     // 診断用: 凍結再開の発動情報
+  function resetFrozenRecovery() {
+    frozenRecoveryActive = false;
+    frozenRecoveryNudges = 0;
+    lastFrozenRecoveryAt = 0;
+    frozenRecoveryCycles = 0;
+    frozenRecoveryUnmuteAt = 0;
+  }
+  // 凍結再開中に位置進行を確認できたときの後始末。解除はここで
+  // 初めて許可する。解除のたびに止まる場合は3回で解除を諦め、
+  // ミュート再生を維持する（タップ等の明示操作で解除できる）。
+  function finishFrozenRecovery(now) {
+    if (!frozenRecoveryActive) return true;
+    frozenRecoveryActive = false;
+    frozenRecoveryNudges = 0;
+    lastFrozenRecoveryAt = 0;
+    if (frozenRecoveryCycles >= 3) {
+      pendingUnmute = false;
+      audioFixNeeded = false;
+      diagFrozenRecovery += " / 解除上限到達のためミュート維持";
+      return false;
+    }
+    if (typeof muted === "undefined" || !muted) {
+      pendingUnmute = true;
+      frozenRecoveryUnmuteAt = now;
+    }
+    return true;
+  }
+  /*FROZEN-EVAL-START*/
+  // 凍結再開の発動判定（純関数）。広告明けに音あり再生/解除が
+  // iOSに止められると、本編確認済み・再生中表示のまま位置だけ
+  // 凍結し、弱い広告判定で完全無操作になって二度と始まらない。
+  // 本編ID一致・確認済み・再生中表示で位置凍結3秒以上なら、
+  // ミュート＋playVideoの促しだけを行う（再読み込み・seekなし）。
+  // 別動画ID（強い広告判定）では発動しない＝広告中は完全無操作。
+  // 促しは最大9回、間隔は初回即時→3秒（3回目まで）→10秒。
+  // 再開中に一時停止へ落ちた場合も同じ上限内で促しを続ける。
+  function evaluateFrozenRecovery(s) {
+    if (!s.contentConfirmed || !s.idMatches || s.otherPlaying ||
+        s.sawOther || s.userPaused || s.playbackEnded || s.playerError ||
+        s.bgStandby) return false;
+    var frozenPlaying = s.state === 1 && (s.frozenMs || 0) >= 3000;
+    var pausedDuringRecovery = !!s.recoveryActive && s.state === 2;
+    if (!frozenPlaying && !pausedDuringRecovery) return false;
+    if ((s.nudges || 0) >= 9) return false;
+    if (s.sinceNudgeMs == null || (s.nudges || 0) === 0) return true;
+    return s.sinceNudgeMs >= ((s.nudges || 0) < 3 ? 3000 : 10000);
+  }
+  /*FROZEN-EVAL-END*/
   function resetMutedStartFallback() {
     mutedStartFallback = false;
     soundStartAttempts = 0;
@@ -1598,6 +1652,7 @@
     quickResumeNudges = 0;
     lastQuickResumeNudgeAt = 0;
     contentConfirmed = false;
+    resetFrozenRecovery(); // 広告終了経路へ引き継ぐ（診断履歴は残す）
     resetMutedStartFallback(); // 広告明けはまず音あり促しから数え直す
     setPlaybackState(PlaybackState.AD_COOLDOWN, "ad-ended");
   }
@@ -1610,6 +1665,7 @@
     var obs = observePlayer();
     if (obs.state !== 1 || !obs.videoId || !expectedContentId ||
         obs.videoId !== expectedContentId) return false;
+    if (frozenRecoveryActive) return false; // 位置進行確認まで解除しない
     if (!sawOtherPlaying &&
         playbackState !== PlaybackState.AD_COOLDOWN) return false;
     sawOtherPlaying = false;
@@ -1641,6 +1697,7 @@
     pendingAdNudges = 0;
     lastPendingAdNudgeAt = 0;
     unconfirmedNonPlayingSince = 0;
+    resetFrozenRecovery();
     resetMutedStartFallback();
     clearPendingAdSuspected();
     freezeStage = 0;
@@ -1692,7 +1749,10 @@
       requestMute("muted-start-fallback");
       return false;
     }
-    if (userGesture) mutedStartFallback = false; // 明示操作は音ありに戻す
+    if (userGesture) {
+      mutedStartFallback = false; // 明示操作は音ありに戻す
+      resetFrozenRecovery();
+    }
     soundStartAttempts++;
     if (!soundStartSince) soundStartSince = Date.now();
     if (!player || typeof player.unMute !== "function") {
@@ -1731,10 +1791,12 @@
       muted = false;
       unmuteBlockedUntil = 0;
       unmutePauseStreak = 0;
+      resetFrozenRecovery(); // タップ等の明示操作は音ありに戻す
       var mb = document.getElementById("mute-btn");
       if (mb) mb.textContent = "🔊";
     }
     pendingUnmute = true;
+    if (frozenRecoveryActive && !force) return false; // 位置進行まで解除しない
     if (Date.now() < unmuteBlockedUntil && !force) return false;
     var obs = observePlayer();
     if (obs.videoId && expectedContentId && obs.videoId !== expectedContentId) {
@@ -1813,11 +1875,16 @@
     if (userPaused && !opts.user) return false;
     if (playbackEnded && !opts.user) return false;
     if (playerError && !opts.user && !opts.recovery) return false;
-    if (adGuardActive()) return false; // 広告中は完全無操作
+    // 広告中は完全無操作。例外は凍結再開（本編ID一致・確認済みの
+    // 位置凍結に対するミュート＋play促し）だけで、別動画IDの
+    // 強い広告判定では下のID不一致ガードでも塞ぐ。
+    if (adGuardActive() && !(opts.frozenRecovery && !sawOtherPlaying)) return false;
     // 判定保留中は、明示操作と上限付き促し（pendingNudge）以外は触らない。
-    if (pendingAdSuspected && !opts.user && !opts.pendingNudge) return false;
+    if (pendingAdSuspected && !opts.user && !opts.pendingNudge &&
+        !opts.frozenRecovery) return false;
     if (playbackState === PlaybackState.AD_COOLDOWN &&
-        !opts.quick && !opts.user && !opts.pendingNudge) return false; // 促し上限を迂回しない
+        !opts.quick && !opts.user && !opts.pendingNudge &&
+        !opts.frozenRecovery) return false; // 促し上限を迂回しない
     if (!player || typeof player.playVideo !== "function") return false;
     var obs = observePlayer();
     if (obs.videoId && expectedContentId && obs.videoId !== expectedContentId) {
@@ -1827,7 +1894,17 @@
     // 広告中無操作を壊さない）。明示ミュート中だけ維持する。
     // ただし判定保留中の促しはplayVideoのみとし、解除・音量には触らない
     // （広告だった場合に音声制御を当てないため。本編確認後に解除する）。
-    if (!opts.pendingNudge) {
+    if (opts.frozenRecovery) {
+      // 凍結再開はミュートのままplayVideoだけ。解除は位置進行後。
+      if (typeof muted !== "undefined" && muted) {
+        pendingUnmute = false; // 明示ミュートはそのまま
+      } else {
+        pendingUnmute = true;
+        audioFixNeeded = true;
+      }
+      diagLastStartAudio = "凍結再開ミュート:" + (reason || "play");
+      requestMute("frozen-recovery");
+    } else if (!opts.pendingNudge) {
       prepareAudioForStart(reason || "play", !!opts.user);
     } else if (typeof muted !== "undefined" && muted) {
       pendingUnmute = false; // 明示ミュートはそのまま
@@ -1857,7 +1934,10 @@
     if (adGuardActive() && !user) return false;
     if (!player || typeof player.pauseVideo !== "function") return false;
     try { player.pauseVideo(); } catch (e) { return false; }
-    if (user) setPlaybackState(PlaybackState.MANUAL_PAUSED, reason || "pause");
+    if (user) {
+      resetFrozenRecovery();
+      setPlaybackState(PlaybackState.MANUAL_PAUSED, reason || "pause");
+    }
     return true;
   }
   function requestSeek(seconds, reason, user) {
@@ -2100,6 +2180,7 @@
     pendingAdNudges = 0; // 判定保留中の促し上限は動画（世代）ごとに数え直す
     lastPendingAdNudgeAt = 0;
     unconfirmedNonPlayingSince = 0;
+    resetFrozenRecovery();
     resetMutedStartFallback(); // 新しい動画は音あり開始から試す
     progressVideoId = null;
     lastProgressTime = -1;
@@ -2396,12 +2477,35 @@
           // みなさない（本編位置が進んで確認できるまで保留を維持する）。
           var frozenPending = pendingAdSuspected &&
             pendingAdSource === "frozen-playing";
-          if ((sawOtherPlaying || suspectedAdPlaying || frozenPending) &&
-              !userPaused && !playbackEnded && !playerError) armQuickResume();
-          sawOtherPlaying = false;
-          suspectedAdPlaying = false;
-          if (frozenPending) clearPendingAdSuspected();
-          adActiveNow = false;
+          // 凍結再開後の解除で止まった／再開中に一時停止へ落ちた
+          // 場合は広告終了とみなさず、ミュート再開へ戻す（上限内）。
+          var recoveryPause = !userPaused && !playbackEnded && !playerError &&
+            contentConfirmed && state === 2 &&
+            frozenRecoveryNudges < 9 &&
+            (frozenRecoveryActive ||
+             (frozenRecoveryUnmuteAt &&
+              now - frozenRecoveryUnmuteAt <= 10000));
+          if (recoveryPause) {
+            if (!frozenRecoveryActive) {
+              frozenRecoveryCycles++;
+              frozenRecoveryNudges = 0;
+              lastFrozenRecoveryAt = 0;
+              diagFrozenRecovery = "発動 " +
+                new Date(now).toTimeString().slice(0, 8) +
+                "（解除後に停止・ミュート再開へ戻す）";
+            }
+            frozenRecoveryActive = true;
+            frozenRecoveryUnmuteAt = 0;
+            suspectedAdPlaying = true;
+            adActiveNow = true;
+          } else {
+            if ((sawOtherPlaying || suspectedAdPlaying || frozenPending) &&
+                !userPaused && !playbackEnded && !playerError) armQuickResume();
+            sawOtherPlaying = false;
+            suspectedAdPlaying = false;
+            if (frozenPending) clearPendingAdSuspected();
+            adActiveNow = false;
+          }
           // 広告遷移による一時停止は「解除で止まった」に数えない。
           // 数えると広告明けの解除が10〜30秒控えられ無音が残る。
           if (!adRelatedPause && state === 2 && !userPaused && contentConfirmed &&
@@ -2442,11 +2546,13 @@
         quickResumeUntil = 0;
         // adCooldownUntil（広告後60秒の再読み込み禁止）は消さない。
         setPlaybackState(PlaybackState.CONTENT_CONFIRMED, "content-advanced");
+        finishFrozenRecovery(now); // 位置進行を確認してから解除を許可
         if (pendingUnmute && !muted) {
           maybeUnmute("content-confirmed");
         }
       } else if (advanced && !cur && !sawOtherPlaying &&
-          !suspectedAdPlaying && !pendingAdSuspected) {
+          (!suspectedAdPlaying || frozenRecoveryActive) &&
+          !pendingAdSuspected) {
         // getVideoData().video_id が空のまま位置だけ進む形式では、
         // 本編確認が永遠に成立せず無音のまま終わってループする。
         // 空IDで2秒以上連続して進んだら本編とみなして解除する
@@ -2458,13 +2564,25 @@
           mutedStartFallback = false;
           adActiveNow = false;
           quickResumeUntil = 0;
+          suspectedAdPlaying = false;
+          adActiveNow = false;
           setPlaybackState(PlaybackState.CONTENT_CONFIRMED, "content-advanced-empty-id");
+          finishFrozenRecovery(now);
           if (pendingUnmute && !muted) maybeUnmute("content-confirmed");
         }
       } else if (!otherPlaying && lastProgressTime >= 0 &&
           now - lastProgressAt >= 3000) {
         if (contentConfirmed) {
+          // 凍結再開後の解除から20秒以内に再凍結したら、解除が
+          // 止めた疑いとして数える（3回で解除を諦める）。
+          if (!frozenRecoveryActive && frozenRecoveryUnmuteAt) {
+            if (now - frozenRecoveryUnmuteAt <= 20000) frozenRecoveryCycles++;
+            else frozenRecoveryCycles = 0;
+            frozenRecoveryUnmuteAt = 0;
+          }
           // 本編確認後に再生中表示のまま位置凍結: 弱い広告判定。
+          // ただし完全無操作にはせず、下の凍結再開でミュート＋
+          // play促しだけを行う（別動画IDの広告では発動しない）。
           suspectedAdPlaying = true;
           adActiveNow = true;
           lastAdSeenAt = now;
@@ -2485,7 +2603,8 @@
       // （advanced）を条件にすると、位置報告が止まるライブ等で
       // pendingUnmute が残り続けるため、再生中表示だけで試みる。
       // 弱い広告判定中は maybeUnmute 側のガードで解除しない。
-      if (!muted && contentConfirmed && (!cur || cur === expectedContentId) &&
+      if (!muted && !frozenRecoveryActive && contentConfirmed &&
+          (!cur || cur === expectedContentId) &&
           now >= unmuteBlockedUntil &&
           now - lastAudioFixAt >= 2000) {
         var needFix = audioFixNeeded || pendingUnmute;
@@ -2499,6 +2618,11 @@
       }
       if (advanced && lastUnmuteAt && now - lastUnmuteAt > 10000) {
         unmutePauseStreak = 0;
+      }
+      if (advanced && frozenRecoveryUnmuteAt &&
+          now - frozenRecoveryUnmuteAt > 20000) {
+        frozenRecoveryCycles = 0; // 解除後20秒安定したら数え直す
+        frozenRecoveryUnmuteAt = 0;
       }
     }
     // 音あり開始が通らないまま判定保留が続いたら、ミュート開始へ
@@ -2533,6 +2657,42 @@
       // （回数上限9回はそのまま。直近促しから3秒未満でも1回だけ）。
       if (pendingAdNudges > 0 && pendingAdNudges < 9) {
         lastPendingAdNudgeAt = Math.min(lastPendingAdNudgeAt, now - 10000);
+      }
+    }
+    // 凍結再開: 本編確認済み・本編ID一致・再生中表示で位置凍結
+    // 3秒以上なら、ミュート＋playVideo促しだけを行う（最大9回、
+    // 再読み込み・seekなし）。別動画IDの広告中は発動しない。
+    if (evaluateFrozenRecovery({
+          contentConfirmed: contentConfirmed,
+          idMatches: !!cur && !!expectedContentId && cur === expectedContentId,
+          otherPlaying: otherPlaying,
+          sawOther: sawOtherPlaying,
+          userPaused: userPaused,
+          playbackEnded: playbackEnded,
+          playerError: playerError,
+          bgStandby: bgStandby,
+          state: state,
+          frozenMs: now - lastProgressAt,
+          recoveryActive: frozenRecoveryActive,
+          nudges: frozenRecoveryNudges,
+          sinceNudgeMs: lastFrozenRecoveryAt ? now - lastFrozenRecoveryAt : null
+        })) {
+      if (!frozenRecoveryActive) {
+        frozenRecoveryActive = true;
+        frozenRecoveryNudges = 0;
+        diagFrozenRecovery = "発動 " +
+          new Date(now).toTimeString().slice(0, 8) +
+          "（本編確認済み・再生中表示で位置" +
+          Math.round((now - lastProgressAt) / 1000) + "秒凍結）";
+        suspectedAdPlaying = true;
+        adActiveNow = true;
+        lastAdSeenAt = now;
+        setPlaybackState(PlaybackState.AD_PLAYING, "frozen-recovery");
+      }
+      if (requestPlay("frozen-recovery",
+            { frozenRecovery: true, generation: gen })) {
+        frozenRecoveryNudges++;
+        lastFrozenRecoveryAt = now;
       }
     }
     var action = evaluateStall({
@@ -2805,6 +2965,9 @@
                e.data === YT.PlayerState.CUED || e.data === -1) &&
               (sawOtherPlaying || suspectedAdPlaying ||
                (pendingAdSuspected && pendingAdSource === "frozen-playing")) &&
+              !(frozenRecoveryActive && frozenRecoveryNudges < 9) &&
+              !(frozenRecoveryUnmuteAt &&
+                Date.now() - frozenRecoveryUnmuteAt <= 10000) &&
               !userPaused && !playbackEnded && !playerError) {
             // 未開始継続の判定保留はcued/未開始への遷移自体が判定材料
             // なので、ここでは解除も広告終了扱いもしない。
@@ -4694,6 +4857,10 @@
         "\nミュート開始フォールバック: " +
           (mutedStartFallback ? "発動中" : "未発動") + " / " + diagMutedFallback +
           " / 音あり試行" + soundStartAttempts + "回" +
+        "\n凍結再開: " + (frozenRecoveryActive ? "発動中" : "未発動") +
+          " / " + diagFrozenRecovery +
+          " / 促し" + frozenRecoveryNudges + "/9回" +
+          " / 解除後再凍結" + frozenRecoveryCycles + "回" +
         "\n0戻し直近: " + diagLastZeroReset;
       if (diagEl.textContent !== diagText) diagEl.textContent = diagText;
     }
