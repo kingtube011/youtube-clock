@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-1801">
+<meta name="app-build" content="20261230-1900">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -597,9 +597,17 @@
     <div class="row"><label>ガラスカード位置（縦）</label><input type="range" id="set-playery" min="-70" max="2" step="1"><span class="val" id="val-playery"></span></div>
     <div class="row"><label>ガラスの曇り具合</label><input type="range" id="set-playerfrost" min="0" max="100" step="1"><span class="val" id="val-playerfrost"></span></div>
     <div class="row"><label>ガラスカードの大きさ（%・下限上限なし）</label><input type="number" class="num-input" id="set-playersize" step="5" inputmode="decimal"><span class="val" id="val-playersize"></span></div>
-    <div class="group-head">時計プリセット</div>
-    <div id="preset-list"></div>
-    <button id="add-preset" type="button">＋ プリセットを追加</button>
+    <div class="group-head">動画プリセット（上から2件がタスクバーの①②）</div>
+    <div id="vp-list"></div>
+    <button id="vp-add" class="wide-btn" type="button">＋ 動画を追加</button>
+    <div id="vp-form" style="display:none">
+      <div class="row"><label>名前</label><input type="text" id="vp-name" placeholder="例: 作業用" maxlength="40"></div>
+      <div class="row"><label>URL</label><input type="text" id="vp-url" placeholder="YouTubeのURLまたは動画ID"></div>
+      <button class="wide-btn" id="vp-save" type="button">保存</button>
+    </div>
+    <div class="group-head" style="display:none">時計プリセット</div>
+    <div id="preset-list" style="display:none"></div>
+    <button id="add-preset" type="button" style="display:none">＋ プリセットを追加</button>
     <div class="group-head">時計の見た目</div>
     <div class="row"><label>文字サイズ（%・下限上限なし）</label><input type="number" class="num-input" id="set-size" step="5" inputmode="decimal"><span class="val" id="val-size"></span></div>
     <div class="row"><label>文字の太さ</label>
@@ -2015,7 +2023,7 @@
   document.getElementById("settings-btn").addEventListener("click", function () {
     var card = document.getElementById("settings-card");
     card.style.top = ""; card.style.bottom = ""; card.style.maxHeight = ""; // キーボード対策の残りを戻す
-    syncPanel(); panel.classList.add("open");
+    syncPanel(); renderVP(); panel.classList.add("open");
   });
   function closePanel() {
     var inputVal = document.getElementById("set-video").value;
@@ -3366,19 +3374,82 @@
     var el = document.getElementById("tb-date");
     if (el) el.textContent = (d.getMonth() + 1) + "/" + d.getDate();
   }
-  function applyPresetAt(i) {
-    ensurePresets();
-    var pr = settings.presets[i];
-    if (!pr || !pr.snapshot) return;
-    applySnapshot(pr.snapshot);
-    saveSettings(); syncPanel(); applySettings();
+  // ---- 動画プリセット（URLの無制限リスト。①②は上から2件） ----
+  var VP_KEY = "youtube-clock-video-presets";
+  var videoPresets = [];
+  try { videoPresets = JSON.parse(localStorage.getItem(VP_KEY) || "[]") || []; } catch (e) { videoPresets = []; }
+  function saveVP() { try { localStorage.setItem(VP_KEY, JSON.stringify(videoPresets)); } catch (e) {} }
+  function vpId() { return "vp" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function tbRefresh() {
+    [0, 1].forEach(function (i) {
+      var b = document.getElementById(i === 0 ? "tb-p1" : "tb-p2");
+      var pr = videoPresets[i];
+      if (!b) return;
+      b.classList.toggle("on", !!pr);
+      b.title = pr ? pr.name : "";
+    });
   }
+  function applyPresetAt(i) {
+    var pr = videoPresets[i];
+    if (!pr || !pr.url) return;
+    loadSource(pr.url, { forcePlay: true });
+  }
+  function renderVP() {
+    var list = document.getElementById("vp-list");
+    if (!list) return;
+    list.innerHTML = "";
+    videoPresets.forEach(function (pr, idx) {
+      var row = document.createElement("div");
+      row.className = "row";
+      var nm = document.createElement("span");
+      nm.textContent = pr.name;
+      nm.style.cssText = "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+      function mk(label, title, cls, fn) {
+        var b = document.createElement("button");
+        b.type = "button"; b.textContent = label; b.title = title; b.className = cls;
+        b.addEventListener("click", fn);
+        return b;
+      }
+      function swap(a, b2) {
+        var t = videoPresets[a]; videoPresets[a] = videoPresets[b2]; videoPresets[b2] = t;
+        saveVP(); renderVP(); tbRefresh();
+      }
+      row.appendChild(nm);
+      row.appendChild(mk("▲", "上へ（①②の順番）", "preset-save", function () { if (idx > 0) swap(idx, idx - 1); }));
+      row.appendChild(mk("▼", "下へ", "preset-save", function () { if (idx < videoPresets.length - 1) swap(idx, idx + 1); }));
+      row.appendChild(mk("▶", "再生", "preset-play", function () { applyPresetAt(idx); }));
+      row.appendChild(mk("✕", "削除", "preset-del", function () {
+        if (!confirm("このプリセットを削除しますか？")) return;
+        videoPresets.splice(idx, 1); saveVP(); renderVP(); tbRefresh();
+      }));
+      list.appendChild(row);
+    });
+  }
+  (function () {
+    var addBtn = document.getElementById("vp-add");
+    var form = document.getElementById("vp-form");
+    var nameIn = document.getElementById("vp-name");
+    var urlIn = document.getElementById("vp-url");
+    addBtn.addEventListener("click", function () {
+      form.style.display = form.style.display === "none" ? "" : "none";
+    });
+    document.getElementById("vp-save").addEventListener("click", function () {
+      var url = urlIn.value.trim();
+      if (!url) { alert("URLを入力してください"); return; }
+      if (!/youtu|^[\w-]{11}$/.test(url)) { alert("YouTubeのURLか動画IDを入力してください"); return; }
+      var name = nameIn.value.trim() || ("プリセット" + (videoPresets.length + 1));
+      videoPresets.push({ id: vpId(), name: name, url: url });
+      saveVP(); renderVP(); tbRefresh();
+      nameIn.value = ""; urlIn.value = ""; form.style.display = "none";
+    });
+  })();
   document.getElementById("tb-settings").addEventListener("click", function () {
     document.getElementById("settings-btn").click();
   });
   document.getElementById("tb-p1").addEventListener("click", function () { applyPresetAt(0); });
   document.getElementById("tb-p2").addEventListener("click", function () { applyPresetAt(1); });
   tbDate();
+  tbRefresh();
   setInterval(tbDate, 60000);
   applySettings();
   setInterval(tick, 1000);
