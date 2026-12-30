@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-4700">
+<meta name="app-build" content="20261230-4800">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -928,6 +928,16 @@
   body.bg-mode #clock-box #ss {
     color: #fff !important; opacity: 1 !important;
   }
+  /* テスト表示（2026-12-30）: 広告判定中は左サムネをオレンジに。
+     サムネ自体は残し、半透明オレンジを重ねて判定状態を見えるようにする。 */
+  #player-thumb-wrap::after {
+    content: ""; position: absolute; inset: 0; z-index: 2;
+    background: rgba(255, 122, 0, 0.78);
+    opacity: 0; pointer-events: none;
+    transition: opacity .2s ease;
+  }
+  #player-thumb-wrap.ad-test::after { opacity: 1; }
+  #player-live { z-index: 3; }
 </style>
 </head>
 <body class="bg-mode">
@@ -1385,6 +1395,7 @@
   var lastUnmuteReason = "-";   // 診断用: 最後にunMute()した理由
   var lastAudioEventAt = 0;     // 診断用: 上記の時刻
   var adActiveNow = false;      // 広告中（別動画再生 or 本編位置凍結＋再生中）
+  var adThumbTestOn = false;    // テスト表示: サムネのオレンジ表示中か
   var lastAdSeenAt = 0;         // 最後に広告中と判定した時刻
   var quickResumeNudges = 0;    // 広告終了後のplay促し回数（上限あり）
   var initialPlayPending = true; // 本編位置が一度も進んでいない初期状態か
@@ -1421,6 +1432,7 @@
     if (next) playbackState = next;
     diagStateReason = reason || "-";
     if (reason) diagOperationSource = reason;
+    updateAdThumbTest();
   }
   function noteDiagAction(kind, reason) {
     if (kind === "play") diagNudgeCount++; else diagReloadCount++;
@@ -1447,6 +1459,15 @@
   function adGuardActive() {
     return playbackState === PlaybackState.AD_PLAYING ||
       adActiveNow || sawOtherPlaying || suspectedAdPlaying;
+  }
+  // テスト表示: 広告判定中（AD_PLAYING・別動画ID再生・弱い判定）は
+  // 左サムネをオレンジにし、判定が外れたら通常表示へ戻す。表示のみ。
+  function updateAdThumbTest() {
+    var on = adGuardActive();
+    if (on === adThumbTestOn) return;
+    adThumbTestOn = on;
+    var el = document.getElementById("player-thumb-wrap");
+    if (el) el.classList.toggle("ad-test", on);
   }
   function generationCurrent(gen) {
     return gen == null || gen === playbackGeneration;
@@ -2093,8 +2114,9 @@
   // 込み→次の広告、の無限広告を防ぐ）。再読み込み最小間隔も120秒。
   function playbackWatch(gen) {
     if (gen !== playbackGeneration) return;
-    if (bgStandby) { schedulePlaybackWatch(500); return; }
+    if (bgStandby) { updateAdThumbTest(); schedulePlaybackWatch(500); return; }
     if (!player || typeof player.getPlayerState !== "function") {
+      updateAdThumbTest();
       schedulePlaybackWatch(500);
       return;
     }
@@ -2240,6 +2262,7 @@
     });
     if (action === "reload") {
       var resumeSec = (!isLive && lastProgressTime > 5) ? lastProgressTime : 0;
+      updateAdThumbTest();
       reloadCurrentSource(resumeSec, "stall-watch");
       return;
     }
@@ -2267,6 +2290,7 @@
         requestPlay("stall-watch", { stall: true, generation: gen });
       }
     }
+    updateAdThumbTest();
     schedulePlaybackWatch(500); // 500ms補助監視
   }
   var player = null;
