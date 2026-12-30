@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-3400">
+<meta name="app-build" content="20261230-3500">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -360,13 +360,8 @@
     text-shadow: 0 1px 8px rgba(0,0,0,0.35);
   }
   #player-title .title-scroll { display: inline-block; will-change: transform; }
-  #player-title.marquee .title-scroll {
-    animation: title-marquee var(--marquee-duration, 12s) ease-in-out infinite alternate;
-  }
-  @keyframes title-marquee {
-    0%, 12% { transform: translateX(0); }
-    88%, 100% { transform: translateX(calc(-1 * var(--marquee-distance, 0px))); }
-  }
+  /* タイトルスクロールはWAAPI(span.animate)のみで駆動する。
+     CSSアニメーションを併記すると競合して止まることがあるため置かない。 */
   #player-author {
     margin-top: 2px; font-size: 12px; opacity: 0.82;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -834,18 +829,26 @@
       mask-image: linear-gradient(to right, #000 72%, transparent 100%);
     }
     body.bg-mode #player-thumb { width: 100% !important; height: 100% !important; object-fit: cover !important; transform: none !important; }
-    body.bg-mode #player-meta { width: 100%; min-width: 0; margin: 0 !important; text-align: center; order: 1; }
+    /* UI上下揺れ防止: タイトル/チャンネル行の高さを固定し、
+       読み込み中(空欄)でも高さが変わらないようにする */
+    body.bg-mode #player-meta { width: 100%; min-width: 0; margin: 0 !important; text-align: center; order: 1;
+      height: 50px !important; flex: 0 0 50px !important; overflow: hidden !important; }
     body.bg-mode #player-title {
-      font-size: 22px !important; font-weight: 700; line-height: 1.2;
+      font-size: 22px !important; font-weight: 700; line-height: 27px !important;
+      height: 27px !important; margin: 0 !important;
       white-space: nowrap; overflow: hidden; text-overflow: clip !important; text-align: center;
     }
     body.bg-mode #player-title.marquee { text-align: left; }
-    body.bg-mode #player-title .title-scroll { display: inline-block; white-space: nowrap; will-change: transform; }
-    body.bg-mode #player-author { font-size: 15px !important; color: #9a9a9a; opacity: 1; margin-top: 4px; text-align: center; }
+    body.bg-mode #player-title .title-scroll { display: inline-block; white-space: nowrap; will-change: transform;
+      width: max-content; max-width: none; }
+    body.bg-mode #player-author { font-size: 15px !important; color: #9a9a9a; opacity: 1; margin-top: 4px; text-align: center;
+      line-height: 19px !important; height: 19px !important; min-height: 19px !important;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     body.bg-mode #player-controls {
       order: 2;
       width: 100%; margin-top: 8dvh !important; display: flex !important;
-      justify-content: center !important; align-items: center !important; height: auto !important;
+      justify-content: center !important; align-items: center !important;
+      height: 50px !important; flex: 0 0 50px !important;
     }
     body.bg-mode #player-progress {
       order: 3;
@@ -870,10 +873,16 @@
     body.bg-mode #player-times {
       order: 4; display: flex !important; justify-content: space-between;
       width: 90% !important; margin: 2px auto 0 !important;
+      height: 15px !important; line-height: 15px !important; flex: 0 0 15px !important;
       font-size: 12px !important; color: #9a9a9a; opacity: 1;
       font-variant-numeric: tabular-nums;
     }
     body.bg-mode #time { will-change: transform; }
+  }
+  /* 時計はコロン・秒も含め全体を白に（真輝の指示 2026-12-30） */
+  body.bg-mode #time, body.bg-mode #time > span, body.bg-mode #time .clock-colon,
+  body.bg-mode #time .sec, body.bg-mode #ss {
+    color: #fff !important; opacity: 1 !important; font-weight: inherit !important;
   }
   /* 旧デザイン削除: 動画全面・ガラスカード・右下ボタンは常時非表示
      （再生用iframe自体は音声再生のため残すが画面には出さない） */
@@ -901,7 +910,7 @@
   </div>
   <div id="player-meta">
     <div id="player-title"><span class="title-scroll">読み込み中…</span></div>
-    <div id="player-author"></div>
+    <div id="player-author">&nbsp;</div>
   </div>
   <div id="player-visualizer" aria-hidden="true"></div>
   <div id="player-progress" aria-label="再生位置">
@@ -1066,7 +1075,9 @@
         <div class="set2-card">
           <div class="set2-sub" style="margin-bottom:4px">名前のみ表示（上から2件が①②）</div>
           <div id="vp-list"></div>
-          <button class="set2-add" id="vp-add" type="button">＋ プリセットを追加</button>
+          <button class="set2-add" id="vp-add-current" type="button">＋ 今流れている動画を追加</button>
+          <div class="set2-sub" id="vp-add-msg" aria-live="polite"></div>
+          <button class="set2-add" id="vp-add" type="button" style="color:#9a9a9a;font-size:13px">URLを手入力して追加</button>
           <div id="vp-form" style="display:none">
             <input type="text" id="vp-name" placeholder="名前（例: 作業用）" maxlength="40">
             <input type="text" id="vp-url" placeholder="YouTubeのURLまたは動画ID">
@@ -3335,45 +3346,68 @@
   var uiVideoId = null;   // カードに表示中の動画ID
   var uiIsLive = false;
   var currentPlayerTitle = "";
-  // タイトルは1行表示。枠に収まらない分だけ横スクロール（往復）する
-  function setPlayerTitle(title) {
-    currentPlayerTitle = title || "";
+  // タイトルは1行表示。枠に収まらない分だけ横スクロールする。
+  // 先頭で3秒停止→左へ流れ続けて文字全体が抜ける→
+  // 右側から先頭が入ってきて先頭位置で止まる（巻き戻らない）。
+  // 短いタイトルは静止・中央。同じタイトルの再設定では再起動しない
+  // （500ms周期のUI更新で3秒停止を繰り返して止まって見えるのを防ぐ）。
+  var titleGen = 0;
+  function setPlayerTitle(title, force) {
+    title = title || "";
     var span = playerTitleEl.querySelector(".title-scroll");
+    if (!force && title === currentPlayerTitle && span &&
+        span.textContent === title) return;
+    currentPlayerTitle = title;
+    var gen = ++titleGen;
     if (!span) {
       span = document.createElement("span");
       span.className = "title-scroll";
       playerTitleEl.textContent = "";
       playerTitleEl.appendChild(span);
     }
-    span.textContent = currentPlayerTitle;
-    playerTitleEl.classList.remove("marquee");
     if (span._marqueeAnim) { span._marqueeAnim.cancel(); span._marqueeAnim = null; }
     span.style.transform = "";
-    requestAnimationFrame(function () {
-      var overflow = span.scrollWidth - playerTitleEl.clientWidth;
-      if (overflow > 4) {
-        playerTitleEl.classList.add("marquee");
-        // 先頭で3秒停止→左へ流れ続けて文字全体が抜ける→
-        // 右側から先頭が入ってきて先頭位置で止まる（巻き戻らない）
-        var textW = span.scrollWidth;
-        var frameW = playerTitleEl.clientWidth;
-        var exitT = Math.max(2, textW / 40);   // 先頭位置→左へ抜けきる
-        var enterT = Math.max(1, frameW / 40); // 右端→先頭位置
-        var total = 3 + exitT + enterT;
-        if (span.animate) {
-          span._marqueeAnim = span.animate([
-            { transform: "translateX(0)", offset: 0 },
-            { transform: "translateX(0)", offset: 3 / total },
-            { transform: "translateX(" + (-textW) + "px)", offset: (3 + exitT) / total },
-            { transform: "translateX(" + frameW + "px)", offset: (3 + exitT) / total + 0.0001 },
-            { transform: "translateX(0)", offset: 1 }
-          ], { duration: total * 1000, iterations: Infinity });
-        }
+    span.textContent = title;
+    playerTitleEl.classList.remove("marquee");
+    function measure(attempt) {
+      if (gen !== titleGen) return; // 新しいタイトルに切替済み
+      var frameW = playerTitleEl.clientWidth;
+      // width:max-content のspanの実幅。scrollWidthは枠幅で頭打ちになる
+      // 環境があるため getBoundingClientRect を優先する
+      var textW = Math.max(span.getBoundingClientRect().width, span.scrollWidth || 0);
+      if (!frameW || !textW) {
+        // 表示前・フォント未適用で測れないときは少し待って測り直す
+        if (attempt < 5) setTimeout(function () { measure(attempt + 1); }, 200);
+        return;
       }
+      if (textW - frameW <= 4) return; // 収まる: 静止・中央のまま
+      playerTitleEl.classList.add("marquee");
+      var exitT = Math.max(2, textW / 40);   // 先頭位置→左へ抜けきる
+      var enterT = Math.max(1, frameW / 40); // 右端→先頭位置
+      var total = 3 + exitT + enterT;
+      if (span.animate) {
+        if (span._marqueeAnim) span._marqueeAnim.cancel();
+        span._marqueeAnim = span.animate([
+          { transform: "translateX(0px)", offset: 0 },
+          { transform: "translateX(0px)", offset: 3 / total },
+          { transform: "translateX(" + (-textW) + "px)", offset: (3 + exitT) / total },
+          { transform: "translateX(" + frameW + "px)", offset: (3 + exitT) / total + 0.0001 },
+          { transform: "translateX(0px)", offset: 1 }
+        ], { duration: total * 1000, iterations: Infinity });
+      }
+    }
+    // レイアウト確定後（2フレーム後）に測る。フォント適用後にも測り直す
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () { measure(0); });
     });
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () {
+        if (gen === titleGen && !(span._marqueeAnim)) measure(0);
+      });
+    }
   }
   window.addEventListener("resize", function () {
-    if (currentPlayerTitle) setPlayerTitle(currentPlayerTitle);
+    if (currentPlayerTitle) setPlayerTitle(currentPlayerTitle, true);
   });
 
   // 疑似ビジュアライザーのバー生成（高さ・速さをばらつかせる）
@@ -3471,7 +3505,7 @@
       extractThumbColors(id);
     }
     if (title) setPlayerTitle(title);
-    playerAuthorEl.textContent = author || "";
+    playerAuthorEl.textContent = author || "\u00a0";
     playerLiveEl.style.display = isLive ? "block" : "none";
   }
   // bgモード表示のみのときのカード更新。プレイヤーを再生しないため
@@ -3480,7 +3514,7 @@
     if (!id || !playerUiEl) return;
     setPlayerCardVideo(id, "", "", false);
     setPlayerTitle("読み込み中…");
-    playerAuthorEl.textContent = "";
+    playerAuthorEl.textContent = "\u00a0";
     if (typeof fetch !== "function") return;
     fetch("https://www.youtube.com/oembed?url=" +
       encodeURIComponent("https://www.youtube.com/watch?v=" + id) + "&format=json")
@@ -3488,7 +3522,7 @@
       .then(function (data) {
         if (!data || uiVideoId !== id) return;
         if (data.title) setPlayerTitle(data.title);
-        playerAuthorEl.textContent = data.author_name || "";
+        playerAuthorEl.textContent = data.author_name || "\u00a0";
       })
       .catch(function () {
         if (uiVideoId === id) setPlayerTitle(id);
@@ -3863,6 +3897,46 @@
     });
   }
   (function () {
+    // 今流れている動画をプリセットに追加（主導線）。
+    // 広告中でも送られた本編(expectedContentId)を対象にする。
+    var curBtn = document.getElementById("vp-add-current");
+    var msgEl = document.getElementById("vp-add-msg");
+    function vpMsg(t) { if (msgEl) msgEl.textContent = t; }
+    function addCurrentPreset(name) {
+      var vid = expectedContentId || videoId;
+      if (!vid) { vpMsg("再生中の動画がありません"); return; }
+      var dup = videoPresets.some(function (pr) {
+        return extractVideoId(pr && pr.url) === vid;
+      });
+      if (dup) { vpMsg("すでにプリセットに入っています"); return; }
+      videoPresets.push({
+        id: vpId(),
+        name: name || ("プリセット" + (videoPresets.length + 1)),
+        url: "https://www.youtube.com/watch?v=" + vid
+      });
+      saveVP(); renderVP(); tbRefresh();
+      vpMsg("追加しました（" + videoPresets.length + "件目）");
+    }
+    if (curBtn) curBtn.addEventListener("click", function () {
+      var vid = expectedContentId || videoId;
+      var name = "";
+      try {
+        var d = (player && typeof player.getVideoData === "function")
+          ? player.getVideoData() : null;
+        if (d && d.video_id === vid && d.title) name = d.title;
+      } catch (e) {}
+      if (!name && currentPlayerTitle &&
+          currentPlayerTitle !== "読み込み中…" && currentPlayerTitle !== vid) {
+        name = currentPlayerTitle;
+      }
+      if (name) { addCurrentPreset(name); return; }
+      vpMsg("タイトルを取得中…");
+      fetch("https://www.youtube.com/oembed?url=" +
+        encodeURIComponent("https://www.youtube.com/watch?v=" + vid) + "&format=json")
+        .then(function (r) { return r && r.ok ? r.json() : null; })
+        .then(function (data) { addCurrentPreset(data && data.title ? data.title : ""); })
+        .catch(function () { addCurrentPreset(""); });
+    });
     var addBtn = document.getElementById("vp-add");
     var form = document.getElementById("vp-form");
     var nameIn = document.getElementById("vp-name");
@@ -3874,6 +3948,10 @@
       var url = urlIn.value.trim();
       if (!url) { alert("URLを入力してください"); return; }
       if (!/youtu|^[\w-]{11}$/.test(url)) { alert("YouTubeのURLか動画IDを入力してください"); return; }
+      var dupId = extractVideoId(url);
+      if (dupId && videoPresets.some(function (pr) {
+        return extractVideoId(pr && pr.url) === dupId;
+      })) { vpMsg("すでにプリセットに入っています"); return; }
       var name = nameIn.value.trim() || ("プリセット" + (videoPresets.length + 1));
       videoPresets.push({ id: vpId(), name: name, url: url });
       saveVP(); renderVP(); tbRefresh();
