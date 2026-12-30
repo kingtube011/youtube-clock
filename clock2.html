@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-5200">
+<meta name="app-build" content="20261230-5300">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -1418,7 +1418,50 @@
   var playbackState = PlaybackState.SAFE_MUTED;
   var contentConfirmed = false; // 本編IDで位置が進んだことを確認済みか
   var pendingUnmute = false;    // 本編確認後に解除する希望
-  var pendingAdSuspected = false; // 初期再生中の位置凍結（判定保留）
+  var pendingAdSuspected = false; // 判定保留（位置凍結／本編未確認の未開始継続等）
+  var pendingAdSource = "";       // "frozen-playing" | "nonplaying"
+  var pendingAdReason = "-";      // 診断用: 判定保留の理由
+  var pendingAdSince = 0;         // 判定保留に入った時刻
+  var pendingAdNudges = 0;        // 判定保留中のplay促し回数（世代ごと上限あり）
+  var lastPendingAdNudgeAt = 0;   // 判定保留中の最後の促し時刻
+  var unconfirmedNonPlayingSince = 0; // 本編未確認で未開始/cued/bufferingが続く開始時刻
+  function clearPendingAdSuspected() {
+    pendingAdSuspected = false;
+    pendingAdSource = "";
+    pendingAdReason = "-";
+    pendingAdSince = 0;
+  }
+  function setPendingAdSuspected(source, reason) {
+    if (!pendingAdSuspected || pendingAdSource !== source) {
+      pendingAdSince = Date.now();
+    }
+    pendingAdSuspected = true;
+    pendingAdSource = source;
+    pendingAdReason = reason || "-";
+  }
+  function pendingStateLabel(state) {
+    if (state === -1) return "未開始(-1)";
+    if (state === 5) return "cued(5)";
+    if (state === 3) return "buffering(3)";
+    if (state === 2) return "一時停止(2)";
+    return "状態" + state;
+  }
+  /*PENDING-EVAL-START*/
+  // 判定保留（本編未確認の未開始継続）の候補判定（純関数）。
+  // 実機では広告中でも player状態-1・動画IDは本編のまま返るため、
+  // 再生中表示の位置凍結だけでは判定が立たない。本編未確認で
+  // 未開始(-1)/cued(5)/buffering(3)が3秒続いたら判定保留にする。
+  // 自動再生が単に止まっている場合と区別できないため、判定保留中も
+  // 上限付きのplay促しだけは残す（evaluateStall側）。
+  function evaluatePendingCandidate(s) {
+    var eligible = !s.contentConfirmed && !s.userPaused &&
+      !s.playbackEnded && !s.playerError && !s.bgStandby &&
+      (s.state === -1 || s.state === 5 || s.state === 3);
+    if (!eligible) return { candidateSince: 0, pending: false };
+    var since = s.candidateSince || s.now;
+    return { candidateSince: since, pending: (s.now - since >= 3000) };
+  }
+  /*PENDING-EVAL-END*/
   var adCooldownUntil = 0;      // 広告終了後60秒の再読み込み禁止期限
   var adEndedAt = 0;
   var lastReloadAt = 0;         // 診断用: 最終リロード時刻
@@ -1435,6 +1478,12 @@
   var emptyIdAdvancedSince = 0; // 動画ID空のまま位置が進み始めた時刻
   function setPlaybackState(next, reason) {
     if (next) playbackState = next;
+    // 本編確認できたら判定保留中の促し回数は数え直す（次の広告・
+    // 未確認区間でも上限9回の促しを使えるようにする）。
+    if (next === PlaybackState.CONTENT_CONFIRMED) {
+      pendingAdNudges = 0;
+      lastPendingAdNudgeAt = 0;
+    }
     diagStateReason = reason || "-";
     if (reason) diagOperationSource = reason;
     updateAdThumbTest();
@@ -1511,7 +1560,7 @@
         playbackState !== PlaybackState.AD_COOLDOWN) return false;
     sawOtherPlaying = false;
     suspectedAdPlaying = false;
-    pendingAdSuspected = false;
+    clearPendingAdSuspected();
     adActiveNow = false;
     contentConfirmed = true;
     initialPlayPending = false;
@@ -1534,6 +1583,10 @@
     initialPlayPending = true;
     initialPlayAttempts = 0;
     lastInitialPlayAt = 0;
+    pendingAdNudges = 0;
+    lastPendingAdNudgeAt = 0;
+    unconfirmedNonPlayingSince = 0;
+    clearPendingAdSuspected();
     freezeStage = 0;
     lastProgressAt = Date.now();
     contentConfirmed = false;
@@ -1634,7 +1687,7 @@
           (returnedFromAd || (force && !sawOtherPlaying))) {
         sawOtherPlaying = false;
         suspectedAdPlaying = false;
-        pendingAdSuspected = false;
+        clearPendingAdSuspected();
         adActiveNow = false;
         contentConfirmed = true;
         initialPlayPending = false;
@@ -1653,7 +1706,7 @@
         obs.videoId === expectedContentId && !sawOtherPlaying) {
       // 本編確認済みでも弱い判定が残っている場合はタップで掃除する。
       suspectedAdPlaying = false;
-      pendingAdSuspected = false;
+      clearPendingAdSuspected();
       adActiveNow = false;
     }
     if (!player || typeof player.unMute !== "function") {
@@ -1693,8 +1746,10 @@
     if (playbackEnded && !opts.user) return false;
     if (playerError && !opts.user && !opts.recovery) return false;
     if (adGuardActive()) return false; // 広告中は完全無操作
+    // 判定保留中は、明示操作と上限付き促し（pendingNudge）以外は触らない。
+    if (pendingAdSuspected && !opts.user && !opts.pendingNudge) return false;
     if (playbackState === PlaybackState.AD_COOLDOWN &&
-        !opts.quick && !opts.user) return false; // 促し上限を迂回しない
+        !opts.quick && !opts.user && !opts.pendingNudge) return false; // 促し上限を迂回しない
     if (!player || typeof player.playVideo !== "function") return false;
     var obs = observePlayer();
     if (obs.videoId && expectedContentId && obs.videoId !== expectedContentId) {
@@ -1702,7 +1757,10 @@
     }
     // 音あり開始: play前にミュートしない（広告等のガード通過後なので
     // 広告中無操作を壊さない）。明示ミュート中だけ維持する。
-    prepareAudioForStart(reason || "play");
+    // ただし判定保留中の促しはplayVideoのみとし、解除・音量には触らない
+    // （広告だった場合に音声制御を当てないため。本編確認後に解除する）。
+    if (!opts.pendingNudge) prepareAudioForStart(reason || "play");
+    else if (typeof muted === "undefined" || !muted) pendingUnmute = true;
     try { player.playVideo(); } catch (e) { return false; }
     if (!opts.user) noteDiagAction("play", reason || "play");
     if (playbackState !== PlaybackState.AD_COOLDOWN &&
@@ -1733,7 +1791,7 @@
     if (adGuardActive() && !user) return false;
     if (!player || typeof player.loadVideoById !== "function") return false;
     contentConfirmed = false;
-    pendingAdSuspected = false;
+    clearPendingAdSuspected();
     prepareAudioForStart(reason || "load"); // 音ありで読み込み開始
     try { if (typeof player.setLoop === "function") player.setLoop(false); } catch (e) {}
     try {
@@ -1770,7 +1828,16 @@
     if (s.bgStandby || s.userPaused || s.manualPaused ||
         s.playbackEnded || s.playerError) return "skip-manual";
     if (s.adGuard || s.otherVideo) return "skip-ad"; // 広告中は完全無操作
-    if (s.pendingAdSuspected) return "skip-pending-ad"; // 判定保留は見張りに任せる
+    if (s.pendingAdSuspected) {
+      // 判定保留中でも、復帰時は上限・間隔内の促しを1回だけ試みる。
+      if ((s.state === -1 || s.state === 5 || s.state === 3 || s.state === 2) &&
+          (s.pendingNudges || 0) < 9 && !s.attemptedThisReturn &&
+          (s.sincePendingNudgeMs == null ||
+           s.sincePendingNudgeMs >= ((s.pendingNudges || 0) < 6 ? 3000 : 10000))) {
+        return "play-pending";
+      }
+      return "skip-pending-ad";
+    }
     if (s.state === 1) return "skip-playing"; // 本編再生中は再読み込みしない
     if (s.state === 3) return "skip-buffering"; // BUFFERINGは判定保留
     if (s.state === 0) return "skip-ended"; // 終了処理（ループ等）は既存経路
@@ -1816,6 +1883,8 @@
       otherVideo: !!obs.videoId && !!expectedContentId &&
         obs.videoId !== expectedContentId,
       pendingAdSuspected: pendingAdSuspected,
+      pendingNudges: pendingAdNudges,
+      sincePendingNudgeMs: lastPendingAdNudgeAt ? now - lastPendingAdNudgeAt : null,
       state: obs.state,
       attemptedThisReturn: resumeAttemptedThisReturn,
       adCooldown: now < adCooldownUntil ||
@@ -1828,11 +1897,12 @@
     });
     diagLastResume = source + ":" + decision;
     if (decision === "play" || decision === "play-initial" ||
-        decision === "play-quick") {
+        decision === "play-quick" || decision === "play-pending") {
       pendingUnmute = !muted; // 音あり開始（自分でミュート中は維持）
       var opts = { generation: playbackGeneration };
       if (decision === "play-initial") opts.initial = true;
       if (decision === "play-quick") opts.quick = true;
+      if (decision === "play-pending") opts.pendingNudge = true;
       if (requestPlay("page-resume", opts)) {
         resumeAttemptedThisReturn = true; // 同じ復帰では繰り返さない
         if (decision === "play-initial") {
@@ -1842,6 +1912,10 @@
         if (decision === "play-quick") {
           quickResumeNudges++;
           lastQuickResumeNudgeAt = now;
+        }
+        if (decision === "play-pending") {
+          pendingAdNudges++;
+          lastPendingAdNudgeAt = now;
         }
       }
     }
@@ -1929,7 +2003,7 @@
     lastWatchState = -1;
     sawOtherPlaying = false;
     suspectedAdPlaying = false;
-    pendingAdSuspected = false;
+    clearPendingAdSuspected();
     contentConfirmed = false;
     pendingUnmute = true;
     adActiveNow = false;
@@ -1940,6 +2014,9 @@
     initialPlayPending = true; // 新しい動画・ライブは本編未再生から数える
     initialPlayAttempts = 0;
     lastInitialPlayAt = 0;
+    pendingAdNudges = 0; // 判定保留中の促し上限は動画（世代）ごとに数え直す
+    lastPendingAdNudgeAt = 0;
+    unconfirmedNonPlayingSince = 0;
     progressVideoId = null;
     lastProgressTime = -1;
     emptyIdAdvancedSince = 0;
@@ -2109,6 +2186,19 @@
   function evaluateStall(s) {
     if (s.userPaused || s.playbackEnded || s.playerError) return "skip";
     if (s.otherPlaying || s.suspectedAd) return "ok"; // 広告中は完全無操作
+    // 判定保留（広告か自動再生停止か区別できない）: 再読み込み・seek・
+    // 音声解除はせず、playVideoの促しだけを積極的に行う。促しは世代ごと
+    // 最大9回、間隔は初回即時→3秒間隔（6回目まで）→10秒間隔。
+    // 上限到達後は無操作（再読み込みで次の広告を引かない）。
+    if (s.pendingAd) {
+      if ((s.state === -1 || s.state === 5 || s.state === 3 || s.state === 2) &&
+          (s.pendingNudges || 0) < 9 &&
+          (s.sincePendingNudgeMs == null ||
+           s.sincePendingNudgeMs >= ((s.pendingNudges || 0) < 6 ? 3000 : 10000))) {
+        return "pending-play";
+      }
+      return "ok";
+    }
     // 初期再生（CONTENT_LOADING）: 読み込み直後の1回＋見張り促しで
     // 合計最大3回。再生中表示で位置凍結の場合は広告の可能性を優先し
     // 促さない（広告終了→AD_COOLDOWNの促し、または10分凍結の復旧へ）。
@@ -2168,7 +2258,7 @@
     if (otherPlaying) {
       sawOtherPlaying = true;
       suspectedAdPlaying = false;
-      pendingAdSuspected = false;
+      clearPendingAdSuspected();
       contentConfirmed = false;
       quickResumeUntil = 0;
       lastAdSeenAt = now;
@@ -2182,6 +2272,30 @@
     // 広告（別ID）から本編IDへ直接戻った／AD_COOLDOWN中に本編が
     // 再生中なら、位置進行を待たず本編確認＋音声解除を試みる。
     if (!otherPlaying) confirmContentReturned("content-returned");
+    // 本編未確認で未開始/cued/bufferingが3秒続いたら判定保留にする
+    // （広告中でも状態-1・本編IDのまま返る実機形式への対策）。
+    // 手動停止・終了・エラーでは判定保留を解除する。
+    if (userPaused || playbackEnded || playerError ||
+        playbackState === PlaybackState.MANUAL_PAUSED) {
+      unconfirmedNonPlayingSince = 0;
+      if (pendingAdSource === "nonplaying") clearPendingAdSuspected();
+    } else {
+      var pendCand = evaluatePendingCandidate({
+        now: now, state: state, contentConfirmed: contentConfirmed,
+        userPaused: userPaused, playbackEnded: playbackEnded,
+        playerError: playerError, bgStandby: bgStandby,
+        candidateSince: unconfirmedNonPlayingSince
+      });
+      unconfirmedNonPlayingSince = pendCand.candidateSince;
+      if (pendCand.pending && !adGuardActive()) {
+        setPendingAdSuspected("nonplaying",
+          pendingStateLabel(state) + "が継続・本編未確認");
+      } else if (pendingAdSuspected && pendingAdSource === "nonplaying" &&
+                 (state === -1 || state === 5 || state === 3 || state === 2)) {
+        // 状態が移っても理由表示は現在の状態に合わせる（継続時間は維持）。
+        pendingAdReason = pendingStateLabel(state) + "が継続・本編未確認";
+      }
+    }
     if (state !== lastWatchState) {
       if (lastWatchState === 1 && state !== 1) {
         if (state === 3) {
@@ -2194,11 +2308,15 @@
             pendingAdSuspected ||
             playbackState === PlaybackState.AD_PLAYING ||
             playbackState === PlaybackState.AD_COOLDOWN;
-          if ((sawOtherPlaying || suspectedAdPlaying || pendingAdSuspected) &&
+          // 未開始継続の判定保留は、再生中表示を経ただけでは広告終了と
+          // みなさない（本編位置が進んで確認できるまで保留を維持する）。
+          var frozenPending = pendingAdSuspected &&
+            pendingAdSource === "frozen-playing";
+          if ((sawOtherPlaying || suspectedAdPlaying || frozenPending) &&
               !userPaused && !playbackEnded && !playerError) armQuickResume();
           sawOtherPlaying = false;
           suspectedAdPlaying = false;
-          pendingAdSuspected = false;
+          if (frozenPending) clearPendingAdSuspected();
           adActiveNow = false;
           // 広告遷移による一時停止は「解除で止まった」に数えない。
           // 数えると広告明けの解除が10〜30秒控えられ無音が残る。
@@ -2234,7 +2352,7 @@
         initialPlayPending = false;
         sawOtherPlaying = false;
         suspectedAdPlaying = false;
-        pendingAdSuspected = false;
+        clearPendingAdSuspected();
         adActiveNow = false;
         quickResumeUntil = 0;
         // adCooldownUntil（広告後60秒の再読み込み禁止）は消さない。
@@ -2267,7 +2385,8 @@
           setPlaybackState(PlaybackState.AD_PLAYING, "ad-suspected");
         } else {
           // 初期再生中の凍結は判定保留。操作せず広告終了を待つ。
-          pendingAdSuspected = true;
+          setPendingAdSuspected("frozen-playing",
+            "再生中表示で本編位置が3秒以上凍結・本編未確認");
         }
       }
       if (!advanced || otherPlaying) emptyIdAdvancedSince = 0;
@@ -2306,6 +2425,9 @@
       playerError: playerError,
       otherPlaying: otherPlaying,
       suspectedAd: suspectedAdPlaying,
+      pendingAd: pendingAdSuspected,
+      pendingNudges: pendingAdNudges,
+      sincePendingNudgeMs: lastPendingAdNudgeAt ? now - lastPendingAdNudgeAt : null,
       sinceAdMs: lastAdSeenAt ? now - lastAdSeenAt : null,
       quickNudges: quickResumeNudges,
       sinceNudgeMs: lastQuickResumeNudgeAt ? now - lastQuickResumeNudgeAt : null,
@@ -2320,6 +2442,13 @@
       updateAdThumbTest();
       reloadCurrentSource(resumeSec, "stall-watch");
       return;
+    }
+    if (action === "pending-play") {
+      // 判定保留中の促しはplayVideoのみ（解除・再読み込みなし）、上限9回。
+      if (requestPlay("pending-ad", { pendingNudge: true, generation: gen })) {
+        pendingAdNudges++;
+        lastPendingAdNudgeAt = now;
+      }
     }
     if (action === "initial-play") {
       if (requestPlay("initial", { initial: true, generation: gen })) {
@@ -2422,7 +2551,8 @@
               if (!generationCurrent(autoStartGeneration) ||
                   document.hidden || bgStandby || userPaused ||
                   playbackEnded || playerError || !initialPlayPending ||
-                  initialPlayAttempts >= 3 || adGuardActive()) return;
+                  initialPlayAttempts >= 3 || adGuardActive() ||
+                  pendingAdSuspected) return;
               var current = observePlayer();
               if (current.state === 1 || current.state === 3) return; // 再生中/読込中
               if (current.videoId && expectedContentId &&
@@ -2482,7 +2612,7 @@
             if (adEnded) {
               sawOtherPlaying = false;
               suspectedAdPlaying = false;
-              pendingAdSuspected = false;
+              clearPendingAdSuspected();
               adActiveNow = false;
               if (!userPaused && !playbackEnded && !playerError) armQuickResume();
               schedulePlaybackWatch(0);
@@ -2553,11 +2683,14 @@
           // 本編再開の促し期間に入る（促し自体は見張りが即時実行する）。
           if ((e.data === YT.PlayerState.PAUSED ||
                e.data === YT.PlayerState.CUED || e.data === -1) &&
-              (sawOtherPlaying || suspectedAdPlaying || pendingAdSuspected) &&
+              (sawOtherPlaying || suspectedAdPlaying ||
+               (pendingAdSuspected && pendingAdSource === "frozen-playing")) &&
               !userPaused && !playbackEnded && !playerError) {
+            // 未開始継続の判定保留はcued/未開始への遷移自体が判定材料
+            // なので、ここでは解除も広告終了扱いもしない。
             sawOtherPlaying = false;
             suspectedAdPlaying = false;
-            pendingAdSuspected = false;
+            clearPendingAdSuspected();
             adActiveNow = false;
             armQuickResume();
           }
@@ -4433,6 +4566,11 @@
         " / 初期再生: " + (initialPlayPending ? "未再生(" + initialPlayAttempts + "回促し)" : "再生済み") +
         " / ページ復帰: " + diagLastResume +
         "\n再生開始音声: " + diagLastStartAudio +
+        "\n判定保留: " + (pendingAdSuspected
+          ? pendingAdReason + " / 継続" +
+            Math.max(0, Math.round((Date.now() - pendingAdSince) / 1000)) +
+            "秒 / 促し" + pendingAdNudges + "/9回"
+          : "なし") +
         "\n0戻し直近: " + diagLastZeroReset;
       if (diagEl.textContent !== diagText) diagEl.textContent = diagText;
     }
