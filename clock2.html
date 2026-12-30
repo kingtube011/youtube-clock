@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-4600">
+<meta name="app-build" content="20261230-4601">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -2260,6 +2260,28 @@
             initialPlayAttempts = 1;
             lastInitialPlayAt = Date.now();
           }
+          // iPhoneホーム画面PWA向け: 初回のミュート自動再生要求が
+          // WebKit側で取りこぼされた場合だけ、短い間隔で最大2回補助する。
+          // 広告・手動停止・別動画の判定中は requestPlay 側のガードで何もしない。
+          var autoStartGeneration = playbackGeneration;
+          [900, 2200].forEach(function (delay) {
+            setTimeout(function () {
+              if (!generationCurrent(autoStartGeneration) ||
+                  document.hidden || bgStandby || userPaused ||
+                  playbackEnded || playerError || !initialPlayPending ||
+                  initialPlayAttempts >= 3 || adGuardActive()) return;
+              var current = observePlayer();
+              if (current.state === 1 || current.state === 3) return; // 再生中/読込中
+              if (current.videoId && expectedContentId &&
+                  current.videoId !== expectedContentId) return;
+              if (requestPlay("ios-muted-autoplay-retry", {
+                    initial: true, generation: autoStartGeneration
+                  })) {
+                initialPlayAttempts++;
+                lastInitialPlayAt = Date.now();
+              }
+            }, delay);
+          });
           schedulePlaybackWatch(0);
         },
         onApiChange: function (e) {
