@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Clock">
 <meta name="theme-color" content="#000000">
 <!-- 公開のたびにこの値を更新すること。下の自動更新チェックが比較する -->
-<meta name="app-build" content="20261230-3700">
+<meta name="app-build" content="20261230-3800">
 <script>
 /* 自動更新チェック: iPhoneのホーム画面アプリが古い版をキャッシュして
    公開した変更が反映されない問題への対策。起動時と画面復帰時に
@@ -889,6 +889,41 @@
   #player-wrap, #tap-catcher, #buttons, #player-resize-handle,
   #player-visualizer { display: none !important; }
   #np-bg { display: block !important; background: #000 !important; }
+
+  /* ===== clock2 3800 最終上書き（736x414 iPhone 8 Plus横向き基準） =====
+     スクショ指摘: サムネ壊れアイコン / タイトル省略 / 秒数非表示 / 秒オレンジ。
+     旧ブロックの競合に負けないよう高詳細度＋末尾配置で確定させる。 */
+  @media (orientation: landscape) {
+    body.bg-mode #player-ui #player-title {
+      text-overflow: clip !important; white-space: nowrap !important;
+      overflow: hidden !important;
+    }
+    body.bg-mode #player-ui #player-title .title-scroll {
+      display: inline-block !important; white-space: nowrap !important;
+      width: max-content !important; max-width: none !important;
+      text-overflow: clip !important;
+    }
+    body.bg-mode #player-ui #player-times {
+      display: flex !important; visibility: visible !important; opacity: 1 !important;
+      order: 4 !important; justify-content: space-between !important;
+      width: 90% !important; height: 15px !important; min-height: 15px !important;
+      line-height: 15px !important; flex: 0 0 15px !important;
+      margin: 2px auto 0 !important; font-size: 12px !important; color: #bdbdbd !important;
+    }
+    body.bg-mode #player-ui #player-times > span { color: #bdbdbd !important; opacity: 1 !important; }
+    /* サムネイル: 読み込み成功まで透明（壊れた画像アイコンを見せない） */
+    body.bg-mode #player-thumb { opacity: 0; transition: opacity .3s ease; }
+    body.bg-mode #player-thumb.loaded { opacity: 1; }
+    /* hqdefault(4:3・上下黒帯)を左全高枠で使うときは拡大して黒帯を切る。
+       最終仕様ブロックの transform:none !important より後で上書きする */
+    body.bg-mode #player-thumb.lb { transform: scale(1.334) !important; }
+  }
+  /* 時刻全体（コロン・秒span含む）を白に。秒spanは class="sec" でも無印でも対象 */
+  body.bg-mode #clock-box #time, body.bg-mode #clock-box #time > span,
+  body.bg-mode #clock-box #time .clock-colon, body.bg-mode #clock-box #time .sec,
+  body.bg-mode #clock-box #ss {
+    color: #fff !important; opacity: 1 !important;
+  }
 </style>
 </head>
 <body class="bg-mode">
@@ -3132,7 +3167,7 @@
     var hourText = settings.padHour ? pad(h) : String(h);
     var text = hourText + '<span class="clock-colon">:</span>' + pad(now.getMinutes());
     if (settings.showSeconds) {
-      timeEl.innerHTML = text + '<span style="font-size:0.38em;opacity:0.85">:' +
+      timeEl.innerHTML = text + '<span class="sec" style="font-size:0.38em;color:#fff;opacity:1">:' +
         pad(now.getSeconds()) + '</span>';
     } else {
       timeEl.innerHTML = text;
@@ -3476,6 +3511,11 @@
     }
     if (span._marqueeAnim) { span._marqueeAnim.cancel(); span._marqueeAnim = null; }
     span.style.transform = "";
+    // 省略表示にせず実幅で測れるよう、インラインでも確定させる
+    span.style.width = "max-content";
+    span.style.maxWidth = "none";
+    span.style.whiteSpace = "nowrap";
+    playerTitleEl.style.textOverflow = "clip";
     span.textContent = title;
     playerTitleEl.classList.remove("marquee");
     function measure(attempt) {
@@ -3484,6 +3524,13 @@
       // width:max-content のspanの実幅。scrollWidthは枠幅で頭打ちになる
       // 環境があるため getBoundingClientRect を優先する
       var textW = Math.max(span.getBoundingClientRect().width, span.scrollWidth || 0);
+      // 枠幅で頭打ちになる環境向けに canvas でも実測して大きい方を取る
+      try {
+        var cs = window.getComputedStyle(span);
+        var cv = document.createElement("canvas").getContext("2d");
+        cv.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+        textW = Math.max(textW, cv.measureText(title).width);
+      } catch (e) {}
       if (!frameW || !textW) {
         // 表示前・フォント未適用で測れないときは少し待って測り直す
         if (attempt < 5) setTimeout(function () { measure(attempt + 1); }, 200);
@@ -3594,23 +3641,48 @@
     img.onerror = function () { /* フォールバック色のまま */ };
     img.src = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
   }
+  var thumbVideoId = null; // サムネイル設定済みの動画ID
+  // サムネイルURLフォールバック: maxresdefault→sddefault→hqdefault→mqdefault。
+  // maxres/sdが無い動画では i.ytimg が120x90のプレースホルダを返す
+  // （onloadが発火する場合がある）ため、実寸が小さいものは失敗扱いで次候補へ。
+  // 読み込み成功まで opacity:0（.loaded で表示）にして壊れアイコンを見せない。
+  function setThumbWithFallback(id) {
+    var candidates = ["maxresdefault", "sddefault", "hqdefault", "mqdefault"];
+    var idx = 0;
+    playerThumbEl.classList.remove("loaded");
+    function tryNext() {
+      if (thumbVideoId !== id) return; // 別動画に切替済み
+      if (idx >= candidates.length) {
+        // 全滅: 透明のまま（黒背景のみ、壊れアイコンは出さない）
+        playerThumbEl.onerror = null;
+        playerThumbEl.onload = null;
+        playerThumbEl.classList.remove("loaded", "lb");
+        return;
+      }
+      var name = candidates[idx++];
+      // hqdefaultは4:3で上下黒帯があるため拡大して切る（.lb）
+      playerThumbEl.classList.toggle("lb", name === "hqdefault");
+      playerThumbEl.src = "https://i.ytimg.com/vi/" + id + "/" + name + ".jpg";
+    }
+    playerThumbEl.onerror = function () { tryNext(); };
+    playerThumbEl.onload = function () {
+      if (thumbVideoId !== id) return;
+      var w = playerThumbEl.naturalWidth || 0;
+      // プレースホルダ（120x90）や極小画像は失敗として次候補へ。
+      // mqdefault(320x180)が最終候補なので、ここでは弾かない
+      if (w > 0 && w <= 120 && idx < candidates.length) { tryNext(); return; }
+      playerThumbEl.classList.add("loaded");
+    };
+    tryNext();
+  }
   function setPlayerCardVideo(id, title, author, isLive) {
     uiVideoId = id;
     uiIsLive = !!isLive;
-    if (id) {
-      playerThumbEl.classList.remove("lb");
-      playerThumbEl.onerror = function () {
-        if (playerThumbEl.src.indexOf("maxresdefault") !== -1) {
-          playerThumbEl.classList.add("lb"); // hqdefault は上下に黒帯があるので拡大して切る
-          playerThumbEl.src = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
-        } else if (playerThumbEl.src.indexOf("hqdefault") !== -1) {
-          playerThumbEl.classList.remove("lb");
-          playerThumbEl.src = "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
-        } else {
-          playerThumbEl.onerror = null;
-        }
-      };
-      playerThumbEl.src = "https://i.ytimg.com/vi/" + id + "/maxresdefault.jpg";
+    if (id && id !== thumbVideoId) {
+      // 同じ動画で再設定しない（500ms周期のUI更新でsrcを戻すと
+      // 404→フォールバックを繰り返して壊れアイコン/ちらつきになる）
+      thumbVideoId = id;
+      setThumbWithFallback(id);
       extractThumbColors(id);
     }
     if (title) setPlayerTitle(title);
